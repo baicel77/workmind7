@@ -40,7 +40,7 @@
           <span class="tag tag-amber">生成报告</span>
         </div>
       </div>
-      <div v-else class="task-list">
+      <div v-else class="task-list" ref="taskListEl">
         <div v-for="task in agentStore.tasks" :key="task.id" class="task-block">
           <div class="task-header">
             <div class="task-meta">
@@ -66,13 +66,15 @@
             <span v-if="task.status === 'running' && task.answer" class="cursor-blink" />
           </div>
           <div v-if="task.status === 'error'" class="error-hint">{{ task.answer || '任务执行失败，请重试' }}</div>
+          <!-- 当前任务块内部底部锚点：用于跟随流式输出滚动 -->
+          <div :ref="el => setTaskBottomRef(task.id, el)" class="scroll-anchor" />
         </div>
       </div>
     </main>
   </div>
 </template>
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, watch, nextTick, computed } from 'vue'
 import { marked } from 'marked'
 import hljs from 'highlight.js'
 import { useAgentStore } from '@/stores/agent.js'
@@ -82,7 +84,56 @@ import ToolCallCard from '@/components/agent/ToolCallCard.vue'
 const agentStore = useAgentStore()
 const appStore   = useAppStore()
 const taskText   = ref('')
-const taskListEl = ref(null)
+const taskListEl = ref(null)   // 整个任务列表容器
+const bottomEl   = ref(null)   // 当前任务块内部的滚动锚点（用于滚到底）
+
+// 收集每个任务块内部的"底部锚点"引用，key=taskId
+const taskBottomRefs = new Map()
+function setTaskBottomRef(taskId, el) {
+  if (el) taskBottomRefs.set(taskId, el)
+  else    taskBottomRefs.delete(taskId)
+}
+
+// 当前正在运行的任务（如果有），否则取最新一条
+const activeTask = computed(() => {
+  return agentStore.tasks.find(t => t.status === 'running') || agentStore.tasks[0] || null
+})
+// 当前任务块内部的滚动锚点
+const activeBottomEl = computed(() => {
+  const t = activeTask.value
+  return t ? taskBottomRefs.get(t.id) || null : null
+})
+// 当前任务的 length（steps）和 answer 字符串长度用作流式监听的触发器
+const activeStepCount = computed(() => activeTask.value?.steps.length ?? 0)
+const activeAnswerLen = computed(() => activeTask.value?.answer?.length ?? 0)
+
+// 任务列表长度变化 → 新任务 unshift 到列表头部，自动滚到顶部
+watch(
+  () => agentStore.tasks.length,
+  async (newLen, oldLen) => {
+    if (newLen > (oldLen ?? 0)) {
+      // 新任务 unshift 到列表头部，需要滚到顶部让用户看到最新任务
+      await nextTick()
+      requestAnimationFrame(() => {
+        taskListEl.value?.scrollTo({ top: 0, behavior: 'smooth' })
+      })
+    }
+  }
+)
+
+// 当前任务的步骤新增（工具调用）→ 滚到当前任务块底部跟随
+watch(activeStepCount, async () => {
+  if (!activeTask.value) return
+  await nextTick()
+  activeBottomEl.value?.scrollIntoView({ behavior: 'instant', block: 'end' })
+})
+
+// 当前任务的流式 token 追加 → 滚到当前任务块底部跟随
+watch(activeAnswerLen, async () => {
+  if (!activeTask.value) return
+  await nextTick()
+  activeBottomEl.value?.scrollIntoView({ behavior: 'instant', block: 'end' })
+})
 
 marked.setOptions({ highlight: (c, l) => l && hljs.getLanguage(l) ? hljs.highlight(c, { language: l }).value : c, breaks: true })
 function renderMd(t) { try { return marked(t || '') } catch { return t } }
@@ -115,6 +166,7 @@ onMounted(() => agentStore.loadMeta())
 .tool-chip { display:inline-flex; align-items:center; gap:4px; font-size:11px; padding:3px 9px; background:var(--color-border-light); border:1px solid var(--color-border); border-radius:var(--radius-full); color:var(--color-text-sub); white-space:nowrap; }
 .tool-chip .el-icon { font-size:12px; }
 .execution-panel { flex:1; overflow-y:auto; padding:var(--space-lg) var(--space-xl); }
+.scroll-anchor { height:0; pointer-events:none; }
 .empty-state { height:100%; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; color:var(--color-text-muted); text-align:center; }
 .empty-title { font-size:18px; font-weight:600; color:var(--color-text); }
 .empty-desc { font-size:13px; max-width:380px; line-height:1.7; }
