@@ -104,7 +104,7 @@ async function confirmDelete(doc) {
 </script>
 
 <style scoped>
-.doc-list-wrapper { display: flex; flex-direction: column; height: 100%; }
+.doc-list-wrapper { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 
 .list-header {
   display: flex;
@@ -160,6 +160,7 @@ async function confirmDelete(doc) {
 /* 文档列表 */
 .doc-items {
   flex: 1;
+  min-height: 0;          /* 关键：允许 flex 子项收缩到比内容小，触发 overflow-y 滚动 */
   overflow-y: auto;
   padding: 0 var(--space-sm) var(--space-md);
 }

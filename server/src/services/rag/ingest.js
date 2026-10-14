@@ -203,7 +203,20 @@ export async function ingestDocument({ filePath, fileName, title, category = '�
     chunks = chunks.slice(0, MAX_CHUNKS)
   }
 
-  logger.info('rag: document split', { docId, chunks: chunks.length })
+  logger.info('rag: document split', { docId, chunksLength: chunks.length })
+
+  // 打印每个 chunk 的切分情况：索引、字符数、首尾预览（避免日志过长，仅截取前 80 字 + 末尾 20 字）
+  chunks.forEach((chunk, idx) => {
+    const text = chunk.pageContent
+    const head = text.slice(0, 80).replace(/\n/g, '↵')
+    const tail = text.length > 80 ? ` …${text.slice(-20).replace(/\n/g, '↵')}` : ''
+    logger.info('rag: chunk detail', {
+      docId,
+      idx,
+      chars: text.length,
+      preview: `${head}${tail}`,
+    })
+  })
 
   // 3. 向量化并存入内存向量库
   const vs = await getVectorStore()

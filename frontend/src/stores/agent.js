@@ -1,7 +1,7 @@
 // frontend/src/stores/agent.js
 // Agent 模块状态：任务历史、工具调用步骤、执行状态
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
+import { ref, reactive } from 'vue'
 import { fetchStream } from '@/utils/http.js'
 import http from '@/utils/http.js'
 import { useAppStore } from './app.js'
@@ -55,7 +55,10 @@ export const useAgentStore = defineStore('agent', () => {
     const startTime = Date.now()
 
     // 创建任务记录（先加进列表，实时更新）
-    const task = {
+    // 必须用 reactive 包装：后续 onToken/onEvent 里直接修改 task.answer
+    // 和 task.steps.push(...)，只有 reactive 包装过的对象才能让模板追踪到属性变化。
+    // 否则 Vue 渲染只看到初始的「转圈」状态，直到 done 事件后某次重渲染才一次性显示。
+    const task = reactive({
       id,
       task:      taskText,
       steps:     [],       // 工具调用步骤数组
@@ -63,7 +66,7 @@ export const useAgentStore = defineStore('agent', () => {
       status:    'running',  // running | done | error
       startTime: new Date().toISOString(),
       duration:  0,
-    }
+    })
 
     tasks.value.unshift(task)
     currentTask.value = task

@@ -16,10 +16,37 @@
 
       <!-- 画像内容 -->
       <div v-else class="profile-items">
-        <ProfileItem v-if="p.name"       label="姓名"   :value="p.name" icon="User" />
-        <ProfileItem v-if="p.dept"       label="部门"   :value="p.dept" icon="OfficeBuilding" />
-        <ProfileItem v-if="p.techLevel"  label="技术水平" :value="p.techLevel" icon="Star" />
-        <ProfileItem v-if="p.currentGoal" label="当前目标" :value="p.currentGoal" icon="Aim" />
+        <div v-if="p.name" class="profile-row">
+          <el-icon class="row-icon"><User /></el-icon>
+          <div>
+            <div class="row-label">姓名</div>
+            <div class="row-value">{{ p.name }}</div>
+          </div>
+        </div>
+
+        <div v-if="p.dept" class="profile-row">
+          <el-icon class="row-icon"><OfficeBuilding /></el-icon>
+          <div>
+            <div class="row-label">部门</div>
+            <div class="row-value">{{ p.dept }}</div>
+          </div>
+        </div>
+
+        <div v-if="p.techLevel" class="profile-row">
+          <el-icon class="row-icon"><Star /></el-icon>
+          <div>
+            <div class="row-label">技术水平</div>
+            <div class="row-value">{{ p.techLevel }}</div>
+          </div>
+        </div>
+
+        <div v-if="p.currentGoal" class="profile-row">
+          <el-icon class="row-icon"><Aim /></el-icon>
+          <div>
+            <div class="row-label">当前目标</div>
+            <div class="row-value">{{ p.currentGoal }}</div>
+          </div>
+        </div>
 
         <div v-if="p.primaryStack?.length" class="profile-row">
           <el-icon class="row-icon"><Monitor /></el-icon>
@@ -54,9 +81,14 @@
 <script setup>
 import { computed } from 'vue'
 import { useChatStore } from '@/stores/chat.js'
+import {
+  User, OfficeBuilding, Star, Aim,
+  Monitor, Setting, UserFilled, Refresh, Delete,
+} from '@element-plus/icons-vue'
 
 const chatStore = useChatStore()
 const p = computed(() => chatStore.profile)
+
 
 const isEmpty = computed(() => {
   const profile = p.value
@@ -69,23 +101,6 @@ const isEmpty = computed(() => {
 function clearProfile() {
   chatStore.profile = {}
 }
-</script>
-
-<!-- ProfileItem 内联子组件 -->
-<script>
-const ProfileItem = {
-  props: ['label', 'value', 'icon'],
-  template: `
-    <div class="profile-row">
-      <el-icon class="row-icon"><component :is="icon" /></el-icon>
-      <div>
-        <div class="row-label">{{ label }}</div>
-        <div class="row-value">{{ value }}</div>
-      </div>
-    </div>
-  `,
-}
-export default { components: { ProfileItem } }
 </script>
 
 <style scoped>

@@ -161,8 +161,6 @@ chatRouter.delete('/sessions/:id', (req, res) => {
 // 关掉 HTTP 缓存：画像是实时变动数据，axios 拿到 304 后会用上次的 response.data，
 // 导致 UI 永远显示旧值。Cache-Control: no-store 是最严格的指令，浏览器/axios 都不会缓存
 chatRouter.get('/profile/:userId', (req, res) => {
-  res.set('Cache-Control', 'no-store')
-  res.set('ETag', '')
   res.json(getProfile(req.params.userId))
 })
 

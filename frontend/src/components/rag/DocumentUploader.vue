@@ -183,7 +183,7 @@ async function doUploadText() {
 </script>
 
 <style scoped>
-.uploader-wrapper { padding: var(--space-md); }
+.uploader-wrapper { padding: var(--space-md); flex-shrink: 0; }
 
 .section-header {
   display: flex;
