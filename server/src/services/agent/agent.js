@@ -88,6 +88,8 @@ export async function runAgent(task, onEvent) {
 
   try {
     let stepCount = 0
+    let toolCallCount = 0  // 追踪正在执行的工具数量
+    let finalAnswerPhase = false  // 是否进入最终回答阶段
 
     // streamEvents：LangGraph 内置的流式事件系统
     // 能拿到每个节点、每个工具调用、每个 token 的精细事件
@@ -100,6 +102,8 @@ export async function runAgent(task, onEvent) {
       // 工具开始执行
       if (eventType === 'on_tool_start') {
         stepCount++
+        toolCallCount++  // 工具开始，计数 +1
+        finalAnswerPhase = false  // 工具执行中还不是最终回答阶段
         const toolInput = data?.input
         onEvent('tool_call', {
           step:     stepCount,
@@ -111,11 +115,16 @@ export async function runAgent(task, onEvent) {
 
       // 工具执行完毕
       if (eventType === 'on_tool_end') {
+        toolCallCount--  // 工具结束，计数 -1
+        if (toolCallCount === 0) {
+          finalAnswerPhase = true  // 所有工具执行完，进入最终回答阶段
+        }
         let result = data?.output
         // 工具返回的可能是字符串或对象
         if (typeof result === 'string') {
           try { result = JSON.parse(result) } catch {}
         }
+        // console.log('result', { result, resultText: JSON.stringify(result) })
         onEvent('tool_result', {
           toolName: name,
           result,
@@ -124,10 +133,12 @@ export async function runAgent(task, onEvent) {
       }
 
       // 最终回答的流式 token
+      // 只有在 finalAnswerPhase=true 时才推送（表示所有工具都执行完了）
       if (
         eventType === 'on_chat_model_stream' &&
         data?.chunk?.content &&
-        name === 'ChatOpenAI'  // 只取最后 agent 节点的输出，不取工具调用决策的
+        name === 'ChatOpenAI' &&
+        finalAnswerPhase  // 新增：只有进入最终回答阶段才推送
       ) {
         // 只推送没有 tool_calls 的 token（即最终回答阶段）
         const chunk = data.chunk
