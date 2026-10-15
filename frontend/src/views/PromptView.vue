@@ -167,6 +167,7 @@
 <script setup>
 import { ref, onMounted } from 'vue'
 import { marked } from 'marked'
+import { RefreshLeft } from '@element-plus/icons-vue'
 import { usePromptStore } from '@/stores/prompt.js'
 import { useAppStore } from '@/stores/app.js'
 
@@ -303,6 +304,6 @@ onMounted(() => ps.loadTemplates())
 .version-num { font-weight:700; color:var(--color-primary); width:24px; }
 .version-time { color:var(--color-text-muted); width:80px; }
 .version-preview { flex:1; color:var(--color-text-sub); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.version-restore { background:none; border:none; color:var(--color-text-muted); cursor:pointer; font-size:13px; }
-.version-restore:hover { color:var(--color-primary); }
+.version-restore { background:none; border:none; color:var(--color-text-muted); cursor:pointer; font-size:13px; width:24px; height:24px; display:flex; align-items:center; justify-content:center; border-radius:4px; }
+.version-restore:hover { color:var(--color-primary); background:rgba(0,0,0,0.05); }
 </style>

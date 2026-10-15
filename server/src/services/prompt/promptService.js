@@ -47,6 +47,19 @@ const defaultTemplates = [
 
 defaultTemplates.forEach(t => templateStore.set(t.id, t))
 
+// 给默认模板填充演示用的版本历史，让版本回退按钮立刻可见
+function seedVersions(template, count) {
+  for (let i = 1; i <= count; i++) {
+    template.versions.push({
+      version:      i,
+      systemPrompt: `[v${i}] ${template.systemPrompt}`,
+      savedAt:      new Date(Date.now() - (count - i) * 86400000).toISOString(),
+    })
+  }
+}
+seedVersions(templateStore.get('t_default_1'), 3)
+seedVersions(templateStore.get('t_default_2'), 2)
+
 // ── 模板 CRUD ─────────────────────────────────────────────────
 export function listTemplates() {
   return [...templateStore.values()].sort((a, b) =>

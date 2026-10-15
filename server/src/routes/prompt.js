@@ -38,7 +38,7 @@ promptRouter.post('/test/stream', rateLimiter, async (req, res) => {
 
   try {
     // 每次调试用独立的模型实例（不复用全局单例，参数可能不同）
-    const testModel = createChatModel({ temperature, streaming: true })
+    const testModel = createChatModel({ temperature, maxTokens, streaming: true })
 
     const messages = []
     if (systemPrompt.trim()) {
@@ -52,7 +52,7 @@ promptRouter.post('/test/stream', rateLimiter, async (req, res) => {
     let inputTokens = 0, outputTokens = 0
     const startMs  = Date.now()
 
-    const stream = await testModel.stream(messages, { maxTokens })
+    const stream = await testModel.stream(messages)
 
     for await (const chunk of stream) {
       if (chunk.content) {
@@ -100,18 +100,18 @@ promptRouter.post('/ab-test', rateLimiter, async (req, res) => {
   }
 
   try {
-    const testModel = createChatModel({ temperature })
+    const testModel = createChatModel({ temperature, maxTokens })
 
     // 并发执行两个 Prompt
     const [resA, resB] = await Promise.all([
       testModel.invoke([
         ...(systemPromptA ? [{ role: 'system', content: systemPromptA }] : []),
         { role: 'user', content: question },
-      ], { maxTokens }),
+      ]),
       testModel.invoke([
         ...(systemPromptB ? [{ role: 'system', content: systemPromptB }] : []),
         { role: 'user', content: question },
-      ], { maxTokens }),
+      ]),
     ])
 
     const answerA = resA.content

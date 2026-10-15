@@ -12,12 +12,13 @@ import { config } from '../config/index.js'
  * @param {boolean} options.streaming    - 是否流式输出
  * @param {array}   options.callbacks    - LangChain 回调（如成本追踪）
  */
-export function createChatModel({ temperature = 0.7, streaming = false, callbacks = [] } = {}) {
+export function createChatModel({ temperature = 0.7, maxTokens, streaming = false, callbacks = [] } = {}) {
   const instance = new ChatOpenAI({
     model:         config.ai.primaryModel,
     apiKey:        config.ai.deepseekKey,
     configuration: { baseURL: config.ai.baseURL },
     temperature,
+    maxTokens,
     streaming,
     callbacks,
     timeout: 30000,
