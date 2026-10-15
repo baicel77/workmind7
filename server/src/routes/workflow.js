@@ -75,9 +75,11 @@ workflowRouter.post('/start/stream', rateLimiter, async (req, res) => {
         if (nodeInMeta) {
           // 输出一些预览内容给前端
           const output = event.data?.output
+          console.log('-------output', output)
           let preview = ''
           if (output && typeof output === 'object') {
             const firstVal = Object.values(output)[0]
+            console.log('-------firstVal', firstVal)
             if (typeof firstVal === 'string' && firstVal) {
               preview = firstVal.slice(0, 80) + (firstVal.length > 80 ? '...' : '')
             }
@@ -172,6 +174,7 @@ workflowRouter.post('/resume/stream', rateLimiter, async (req, res) => {
 
     // 获取最终结果
     const finalState = await graph.getState(config)
+    console.log('-------finalState', finalState)
     const result = finalState.values[meta.resultKey] || ''
 
     send('completed', { threadId, result })

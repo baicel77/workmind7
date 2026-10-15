@@ -125,6 +125,7 @@
 <script setup>
 import { ref, computed } from 'vue'
 import { useErpStore } from '@/stores/erp.js'
+import FormField from './FormField.vue'
 
 const emit = defineEmits(['submit'])
 const erpStore  = useErpStore()
@@ -167,20 +168,6 @@ const leaveTypeLabel   = computed(() => leaveTypeLabels[erpStore.parsedForm?.typ
 async function doParse() {
   await erpStore.parseForm(inputText.value)
 }
-</script>
-
-<!-- FormField 内联子组件 -->
-<script>
-const FormField = {
-  props: ['label', 'value', 'highlight'],
-  template: `
-    <div class="form-field-item">
-      <div class="ff-label">{{ label }}</div>
-      <div class="ff-value" :class="{ highlight }">{{ value }}</div>
-    </div>
-  `,
-}
-export default { components: { FormField } }
 </script>
 
 <style scoped>
@@ -237,15 +224,6 @@ export default { components: { FormField } }
   background: var(--color-border-light);
   border-bottom: 1px solid var(--color-border-light);
 }
-
-.form-field-item {
-  padding: 12px 20px;
-  background: var(--color-surface);
-}
-
-.ff-label { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--color-text-muted); margin-bottom: 4px; }
-.ff-value { font-size: 13px; font-weight: 500; color: var(--color-text); }
-.ff-value.highlight { color: var(--color-primary); font-size: 15px; font-weight: 700; }
 
 /* 明细表格 */
 .detail-title { padding: 12px 20px 4px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--color-text-muted); }
