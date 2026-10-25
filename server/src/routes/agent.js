@@ -5,6 +5,7 @@ import { runAgent, getToolList } from '../services/agent/agent.js'
 import { rateLimiter, securityCheck, validateChat } from '../middleware/index.js'
 import { sendSseError } from '../utils/errors.js'
 import { logger } from '../utils/logger.js'
+import { recordApiCall } from './monitor.js'
 
 export const agentRouter = express.Router()
 
@@ -36,16 +37,41 @@ agentRouter.post('/run',
       }
     }
 
+    const startMs = Date.now()
+    let inputTokens = Math.ceil(task.length / 4) // 估算输入 token
+    let outputTokens = 0
+
     try {
       send('start', { task, timestamp: new Date().toISOString() })
 
       // 执行 Agent，通过回调把每一步推送给前端
       await runAgent(task, (type, data) => {
         send(type, data)
+        // 统计输出 token（累加 token 事件的内容）
+        if (type === 'token' && data?.token) {
+          outputTokens += Math.ceil(data.token.length / 4)
+        }
+      })
+
+      const latencyMs = Date.now() - startMs
+      // 记录 API 调用
+      recordApiCall({
+        feature: 'agent',
+        inputTokens,
+        outputTokens,
+        latencyMs,
       })
     } catch (err) {
       logger.error('agent route error', { error: err.message, traceId: req.traceId })
       sendSseError(res, err)
+      // 记录错误时的调用（延迟为失败前的时长）
+      const latencyMs = Date.now() - startMs
+      recordApiCall({
+        feature: 'agent',
+        inputTokens,
+        outputTokens,
+        latencyMs,
+      })
     } finally {
       if (!res.writableEnded) res.end()
     }

@@ -12,6 +12,7 @@ import {
 import { validateChat, rateLimiter, securityCheck } from '../middleware/index.js'
 import { sendSseError } from '../utils/errors.js'
 import { logger } from '../utils/logger.js'
+import { recordApiCall } from './monitor.js'
 
 export const chatRouter = express.Router()
 
@@ -71,10 +72,13 @@ chatRouter.post('/stream',
           await new Promise(r => setTimeout(r, 6))
         }
         send('done', { fromCache: true })
+        // 记录缓存命中（无 token 消耗）
+        recordApiCall({ feature: 'chat', fromCache: true })
         return res.end()
       }
 
       // 3. 获取当前会话历史
+      const startMs = Date.now()
       const history = getHistory(sessionId)
       const trimmed = trimHistory(history, 2000)
 
@@ -127,12 +131,21 @@ chatRouter.post('/stream',
         logger.warn('profile extract failed', { userId, error: e.message })
       }
 
+      const latencyMs = Date.now() - startMs
       send('done', { fromCache: false, inputTokens, outputTokens })
       logger.info('chat done', {
         sessionId,
         inputTokens,
         outputTokens,
         replyLen: fullReply.length,
+      })
+      // 记录 API 调用（用于监控）
+      recordApiCall({
+        feature: 'chat',
+        inputTokens,
+        outputTokens,
+        latencyMs,
+        fromCache: false,
       })
     } catch (err) {
       logger.error('chat error', { error: err.message, traceId: req.traceId })

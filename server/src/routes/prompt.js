@@ -8,6 +8,7 @@ import {
 import { rateLimiter } from '../middleware/index.js'
 import { sendSseError } from '../utils/errors.js'
 import { logger } from '../utils/logger.js'
+import { recordApiCall } from './monitor.js'
 
 export const promptRouter = express.Router()
 
@@ -76,6 +77,14 @@ promptRouter.post('/test/stream', rateLimiter, async (req, res) => {
     })
 
     logger.info('prompt test done', { latencyMs, inputTokens, outputTokens })
+
+    // 记录 API 调用
+    recordApiCall({
+      feature: 'prompt',
+      inputTokens,
+      outputTokens,
+      latencyMs,
+    })
   } catch (err) {
     logger.error('prompt test error', { error: err.message })
     sendSseError(res, err)
@@ -99,6 +108,9 @@ promptRouter.post('/ab-test', rateLimiter, async (req, res) => {
     return res.status(400).json({ error: { message: '测试问题不能为空' } })
   }
 
+  const startMs = Date.now()
+  let totalInputTokens = 0, totalOutputTokens = 0
+
   try {
     const testModel = createChatModel({ temperature, maxTokens })
 
@@ -114,11 +126,30 @@ promptRouter.post('/ab-test', rateLimiter, async (req, res) => {
       ]),
     ])
 
+    // 累计 token（A/B 两次调用）
+    if (resA.usage_metadata) {
+      totalInputTokens  += resA.usage_metadata.input_tokens  || 0
+      totalOutputTokens += resA.usage_metadata.output_tokens || 0
+    }
+    if (resB.usage_metadata) {
+      totalInputTokens  += resB.usage_metadata.input_tokens  || 0
+      totalOutputTokens += resB.usage_metadata.output_tokens || 0
+    }
+
     const answerA = resA.content
     const answerB = resB.content
 
-    // AI 自动评分
+    // AI 自动评分（也算一次调用）
     const evaluation = await scoreAbTest({ question, answerA, answerB })
+
+    // 记录 A/B 测试的两次模型调用
+    const latencyMs = Date.now() - startMs
+    recordApiCall({
+      feature: 'prompt',
+      inputTokens:  totalInputTokens,
+      outputTokens: totalOutputTokens,
+      latencyMs,
+    })
 
     res.json({
       answerA,

@@ -5,6 +5,7 @@ import { WORKFLOW_BUILDERS, WORKFLOW_META } from '../services/workflow/workflows
 import { rateLimiter } from '../middleware/index.js'
 import { sendSseError } from '../utils/errors.js'
 import { logger } from '../utils/logger.js'
+import { recordApiCall } from './monitor.js'
 
 export const workflowRouter = express.Router()
 
@@ -29,6 +30,8 @@ workflowRouter.post('/start/stream', rateLimiter, async (req, res) => {
 
   const threadId = `wf_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
   const config   = { configurable: { thread_id: threadId } }
+  const startMs  = Date.now()
+  let inputTokens = 0, outputTokens = 0
 
   res.setHeader('Content-Type', 'text/event-stream')
   res.setHeader('Cache-Control', 'no-cache')
@@ -47,6 +50,9 @@ workflowRouter.post('/start/stream', rateLimiter, async (req, res) => {
     const graph   = builder()
     const meta    = WORKFLOW_META[workflowId]
 
+    // 估算输入 token
+    inputTokens = input ? Math.ceil(JSON.stringify(input).length / 4) : 0
+
     // 存起来，后面 resume 时用
     activeWorkflows.set(threadId, { graph, meta, config })
 
@@ -57,7 +63,7 @@ workflowRouter.post('/start/stream', rateLimiter, async (req, res) => {
     let lastNodeName = null
 
     for await (const event of graph.streamEvents(input, { ...config, version: 'v2' })) {
-      const { event: eventType, name } = event
+      const { event: eventType, name, data } = event
 
       // 节点开始执行
       if (eventType === 'on_chain_start' && name !== '__start__' && name !== 'LangGraph') {
@@ -87,6 +93,11 @@ workflowRouter.post('/start/stream', rateLimiter, async (req, res) => {
           send('node_done', { nodeId: name, preview })
         }
       }
+
+      // 统计 LLM token
+      if (eventType === 'on_chat_model_stream' && event.data?.chunk?.content) {
+        outputTokens += Math.ceil((event.data.chunk.content.length || 0) / 4)
+      }
     }
 
     // 到这里说明工作流暂停了（interruptBefore）或者完成了
@@ -100,15 +111,37 @@ workflowRouter.post('/start/stream', rateLimiter, async (req, res) => {
         // 把当前各步骤的中间产物给前端，供人工审核查看
         intermediates:  getIntermediates(state.values, workflowId),
       })
+      // 暂停时记录（工作流可能继续 resume）
+      const latencyMs = Date.now() - startMs
+      recordApiCall({
+        feature: 'workflow',
+        inputTokens,
+        outputTokens,
+        latencyMs,
+      })
     } else {
       // 工作流完成（理论上不走这里，因为有 interruptBefore）
       const result = state.values[meta.resultKey] || ''
       send('completed', { threadId, result })
+      const latencyMs = Date.now() - startMs
+      recordApiCall({
+        feature: 'workflow',
+        inputTokens,
+        outputTokens,
+        latencyMs,
+      })
     }
 
   } catch (err) {
     logger.error('workflow: start error', { error: err.message, threadId })
     sendSseError(res, err)
+    const latencyMs = Date.now() - startMs
+    recordApiCall({
+      feature: 'workflow',
+      inputTokens,
+      outputTokens,
+      latencyMs,
+    })
   } finally {
     if (!res.writableEnded) res.end()
   }
@@ -125,6 +158,9 @@ workflowRouter.post('/resume/stream', rateLimiter, async (req, res) => {
   }
 
   const { graph, meta, config } = wf
+  const startMs = Date.now()
+  let inputTokens = feedback ? Math.ceil(feedback.length / 4) : 0
+  let outputTokens = 0
 
   res.setHeader('Content-Type', 'text/event-stream')
   res.setHeader('Cache-Control', 'no-cache')
@@ -162,6 +198,7 @@ workflowRouter.post('/resume/stream', rateLimiter, async (req, res) => {
       // 最终输出节点：流式推送内容
       if (eventType === 'on_chat_model_stream' && event.data?.chunk?.content) {
         send('token', { token: event.data.chunk.content })
+        outputTokens += Math.ceil((event.data.chunk.content.length || 0) / 4)
       }
 
       if (eventType === 'on_chain_end') {
@@ -183,9 +220,25 @@ workflowRouter.post('/resume/stream', rateLimiter, async (req, res) => {
     activeWorkflows.delete(threadId)
     logger.info('workflow: completed', { threadId })
 
+    // 记录 resume 阶段的调用
+    const latencyMs = Date.now() - startMs
+    recordApiCall({
+      feature: 'workflow',
+      inputTokens,
+      outputTokens,
+      latencyMs,
+    })
+
   } catch (err) {
     logger.error('workflow: resume error', { error: err.message, threadId })
     sendSseError(res, err)
+    const latencyMs = Date.now() - startMs
+    recordApiCall({
+      feature: 'workflow',
+      inputTokens,
+      outputTokens,
+      latencyMs,
+    })
   } finally {
     if (!res.writableEnded) res.end()
   }

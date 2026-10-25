@@ -8,6 +8,7 @@ import { ragQueryStream } from '../services/rag/query.js'
 import { rateLimiter } from '../middleware/index.js'
 import { sendSseError } from '../utils/errors.js'
 import { logger } from '../utils/logger.js'
+import { recordApiCall } from './monitor.js'
 
 export const knowledgeRouter = express.Router()
 
@@ -126,6 +127,8 @@ knowledgeRouter.post('/query/stream', rateLimiter, async (req, res) => {
     }
   }
 
+  const startMs = Date.now()
+
   try {
     send('status', { message: '正在检索相关文档...' })
 
@@ -137,20 +140,39 @@ knowledgeRouter.post('/query/stream', rateLimiter, async (req, res) => {
     if (!sources.length) {
       send('token', { token: '知识库中未找到相关内容，请尝试上传相关文档后再提问。' })
       send('done', {})
+      // 无相关内容时仍记录一次调用
+      const latencyMs = Date.now() - startMs
+      recordApiCall({ feature: 'knowledge', latencyMs })
       return res.end()
     }
 
     send('status', { message: '正在生成回答...' })
 
-    // 流式推送回答
+    // 流式推送回答，统计输出 token
+    let outputTokens = 0
     for await (const token of streamAnswer()) {
       send('token', { token })
+      outputTokens += token.length // 估算：按字符数近似 token
     }
 
+    // 估算输入 token（问题 + 检索到的文档内容）
+    const inputTokens = Math.ceil(question.length / 4) +
+      sources.reduce((sum, s) => sum + Math.ceil(s.content.length / 4), 0)
+
+    const latencyMs = Date.now() - startMs
     send('done', {})
     logger.info('knowledge: query done', {
       question: question.slice(0, 40),
       sources:  sources.length,
+      inputTokens,
+      outputTokens,
+    })
+    // 记录 API 调用
+    recordApiCall({
+      feature: 'knowledge',
+      inputTokens,
+      outputTokens,
+      latencyMs,
     })
   } catch (err) {
     logger.error('knowledge: query error', { error: err.message })

@@ -6,6 +6,7 @@ import { runApprovalFlow, APPROVAL_ROLES } from '../services/erp/approval.js'
 import { rateLimiter } from '../middleware/index.js'
 import { sendSseError } from '../utils/errors.js'
 import { logger } from '../utils/logger.js'
+import { recordApiCall } from './monitor.js'
 
 export const erpRouter = express.Router()
 
@@ -75,6 +76,10 @@ erpRouter.post('/submit/stream', rateLimiter, async (req, res) => {
   }
   applications.set(appId, application)
 
+  const startMs = Date.now()
+  let inputTokens = Math.ceil(JSON.stringify(formData).length / 4)
+  let outputTokens = 0
+
   send('start', { appId, formType })
 
   try {
@@ -87,6 +92,10 @@ erpRouter.post('/submit/stream', rateLimiter, async (req, res) => {
           application.messages.push(data)
         }
         send(type, data)
+        // 统计输出 token
+        if (type === 'token' && data?.token) {
+          outputTokens += Math.ceil(data.token.length / 4)
+        }
       }
     )
 
@@ -97,9 +106,25 @@ erpRouter.post('/submit/stream', rateLimiter, async (req, res) => {
 
     send('done', { appId })
 
+    // 记录 API 调用
+    const latencyMs = Date.now() - startMs
+    recordApiCall({
+      feature: 'erp',
+      inputTokens,
+      outputTokens,
+      latencyMs,
+    })
+
   } catch (err) {
     logger.error('erp: approval error', { error: err.message, appId })
     sendSseError(res, err)
+    const latencyMs = Date.now() - startMs
+    recordApiCall({
+      feature: 'erp',
+      inputTokens,
+      outputTokens,
+      latencyMs,
+    })
   } finally {
     if (!res.writableEnded) res.end()
   }
