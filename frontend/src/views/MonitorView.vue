@@ -185,7 +185,7 @@ export default { components: { MetricCard } }
 .lat-item { text-align:center; padding:10px 6px; background:var(--color-bg); border-radius:var(--radius-md); border:1px solid var(--color-border-light); }
 .lat-label { font-size:10px; font-weight:700; text-transform:uppercase; letter-spacing:.06em; color:var(--color-text-muted); }
 .lat-value { font-size:18px; font-weight:800; color:var(--color-text); margin:4px 0; }
-.table-card { background:var(--color-surface); border:1px solid var(--color-border); border-radius:var(--radius-lg); overflow:hidden; }
+.table-card { background:var(--color-surface); border:1px solid var(--color-border); border-radius:var(--radius-lg); overflow:scroll; }
 .table-header { display:flex; align-items:center; justify-content:space-between; padding:var(--space-md) var(--space-lg); border-bottom:1px solid var(--color-border-light); }
 .table-title { font-size:13px; font-weight:600; color:var(--color-text); }
 .table-filters { display:flex; gap:var(--space-sm); }
