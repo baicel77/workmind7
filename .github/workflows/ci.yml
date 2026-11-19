@@ -1,0 +1,91 @@
+# .github/workflows/ci.yml
+# ─────────────────────────────────────────────────────────────
+# ⚠️ 这个文件需要放到仓库根目录：.github/workflows/ci.yml
+#    在 server/ 目录执行：
+#      mkdir -p ../.github/workflows && cp ci/ci.yml ../.github/workflows/ci.yml
+#
+# 流水线做四件事：
+#   1. 装依赖（lockfile 不一致直接失败）
+#   2. 跑迁移（验证 SQL 能在干净库上执行）
+#   3. 跑测试 + 离线评测（不需要外部 API）
+#   4. 构建镜像（验证 Dockerfile 没坏）
+# ─────────────────────────────────────────────────────────────
+name: CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'server/**'
+      - '.github/workflows/ci.yml'
+  pull_request:
+    paths:
+      - 'server/**'
+
+# 同一分支的旧流水线自动取消，省额度
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Test / Eval / Build
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: workmind
+          POSTGRES_PASSWORD: workmind
+          POSTGRES_DB: workmind
+        ports:
+          - '5432:5432'
+        options: >-
+          --health-cmd "pg_isready -U workmind -d workmind"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+
+    defaults:
+      run:
+        working-directory: server
+
+    env:
+      DATABASE_URL: postgres://workmind:workmind@localhost:5432/workmind
+      # CI 专用占位值，不是真实密钥
+      JWT_SECRET: ci-only-secret-0123456789abcdef0123456789abcdef
+      DEEPSEEK_API_KEY: sk-ci-dummy
+      LOG_LEVEL: warn
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.5.1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: server/pnpm-lock.yaml
+
+      - name: 安装依赖
+        run: pnpm install --frozen-lockfile
+
+      - name: 执行数据库迁移
+        run: pnpm run migrate
+
+      - name: 单元 + 集成测试
+        run: pnpm test
+
+      # 离线评测：用本地哈希向量，不依赖第三方 API，毫秒级
+      - name: RAG 检索回归
+        run: pnpm run eval:ci
+
+      - name: 校验 compose 配置可解析
+        run: docker compose --env-file .env.prod.example -f docker-compose.prod.yml config > /dev/null
+
+      - name: 构建生产镜像
+        run: docker build -t workmind:ci .
