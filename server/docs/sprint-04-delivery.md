@@ -429,6 +429,36 @@ pnpm docker:logs    # 跟踪 app 日志
 
 所以迁移是一个**独立的一次性任务**，应用等它成功后再启动。
 
+> 🟢 **零基础第一遍读到这里就够了。**
+> 你只需要记住：**迁移最好独立跑一次，别让每个实例都跑。**
+> 下面的「多实例 / 滚动发布 / 锁的边界」是进阶内容，可以先跳过。
+
+**独立任务解决什么：**
+
+| 问题 | 解决了吗 |
+|------|----------|
+| 每个实例都跑迁移 | ✅ 只跑一次 |
+| 应用不等迁移完成 | ✅ `service_completed_successfully` |
+| 迁移失败无限重启 | ✅ `restart: "no"` |
+
+**不解决什么：**
+
+| 问题 | 为什么 |
+|------|--------|
+| 滚动发布时旧实例还在跑 | 迁移改了 schema，旧代码可能立刻坏 → 迁移必须向后兼容 |
+| 多台服务器 | compose 只管单机；多机要独立 Job / 发布流水线 |
+| 迁移失败后的回滚 | 数据库只能补偿，不能自动回滚 |
+| 长迁移卡住发布 | 需要超时 / 告警 |
+
+**和 Render 启动脚本比：**
+
+| | compose 独立 migrate | Render start.sh |
+|---|---|---|
+| 迁移跑几次 | 每次 `up` 一次（已执行会跳过） | 每个实例每次启动都跑 |
+| 应用何时启动 | 迁移成功后 | 迁移成功后 |
+| 失败影响 | 只影响这次部署 | 所有新实例起不来 |
+| 适合 | 单机多容器 | 单实例简化 |
+
 ### 2.2 compose 里的三个服务
 
 [docker-compose.prod.yml](../docker-compose.prod.yml)：
@@ -1034,19 +1064,87 @@ git check-ignore -v server/.env.prod.local
 
 ### 6.2 CI
 
-**三句话：**
+#### 先理解：CI 是什么
+
+**CI = Continuous Integration（持续集成）。**
+
+一句话：
+
+> **每次 push / PR，自动在干净环境跑一遍检查，回答「这次改动有没有把项目弄坏」。**
+
+没有 CI 时：
+
+| 问题 | 后果 |
+|------|------|
+| 本地只跑自己改的那部分 | 改 A 坏了 B，发现不了 |
+| 「我电脑上能跑」 | 换台机器、少个目录就挂 |
+| 合并后才发现 | 回滚成本高 |
+
+有 CI 时：
+
+| 好处 | 说明 |
+|------|------|
+| 干净环境 | 不依赖你本地的 `uploads/`、`.env`、数据库 |
+| 每次提交有记录 | 红了能定位到具体哪一步 |
+| 可以强制 | 配了 branch protection，红就不能合 |
+
+#### 这个项目检查什么
+
+| 步骤 | 抓什么问题 |
+|------|------------|
+| `pnpm install --frozen-lockfile` | 依赖漂移：本地能装，CI 装出另一个版本 |
+| `pnpm migrate` | SQL 在**干净数据库**上跑不通 |
+| `pnpm test` | 45 个用例：认证、越权、安全、重试、限流 |
+| `pnpm eval:ci` | 检索质量退化：Recall 低于 0.9 就红 |
+| `docker compose config` | compose 配置写错 |
+| `docker build` | Dockerfile 坏了，镜像构建不出来 |
+
+**六道关卡，任何一道失败，流水线就红。**
+
+#### 一个真实例子
+
+这次 CI 抓到了：
+
+```
+ENOENT: uploads/attendance.md
+```
+
+原因：`uploads/` 被 gitignore，CI 干净环境没有这个目录；你本地有，所以永远发现不了。
+
+**这就是 CI 的价值：它站在「另一台干净机器」上帮你跑。**
+
+#### CI 不做什么
+
+| 不做 | 谁做 |
+|------|------|
+| 真正部署到云 | Render / Vercel |
+| 调真实模型 | 手动 / 发版前评测 |
+| 浏览器 E2E | 目前没做 |
+| 性能压测 | 没做 |
+
+> CI 管「代码有没有坏」，部署平台管「能不能跑起来」。
+
+#### 三句话
 
 1. 每次 push / PR，GitHub Actions 自动跑
 2. 安装 → 迁移 → 测试 → 离线评测 → 构建镜像
-3. 任何一步失败，不允许合并
+3. 流程上：任何一步失败**不合并**
 
-**生效需要三个条件：**
+> **注意：这是流程约定，不是 GitHub 自动行为。**
+>
+> 默认情况下，CI 红了**仍然可以点 Merge**。
+> 要强制拦截，需要在 `main` 上开 **branch protection**，
+> 勾选 **Require status checks to pass before merging**。
+> 当前仓库还没配置，所以现在是「约定」，不是「门禁」。
+
+#### 生效需要三个条件
 
 1. 文件在**仓库根**：`.github/workflows/ci.yml`
 2. 仓库有 **GitHub remote**
-3. 推到 **main**，或开 **PR 到 main**（workflow 只监听这两种）
+3. 推到 `on.push.branches` 里的分支（当前是 `main`、`feat/cy-workmind7`），
+   或开 PR，或手动触发 `workflow_dispatch`
 
-**只 commit 到本地不会跑；推到 `feat/xxx` 也不会跑。**
+**只 commit 到本地不会跑。**
 
 要生效：
 
@@ -1072,19 +1170,20 @@ GitHub 只读**仓库根**的 `.github/workflows/`。
 
 放到 `server/.github/...` 不会触发。
 
-推到 GitHub 后才会触发。
-
 **检查是否真的跑了：**
 
-```bash
-git remote -v                 # 有没有 origin
-git branch --show-current     # 当前分支
-```
+打开 GitHub 仓库 → **Actions** 标签，看有没有 `CI` 的运行记录。
 
-然后打开 GitHub 仓库 → **Actions** 标签，看有没有 `CI` 的运行记录。
+#### CI 和部署的区别
 
-**CI 不负责部署**；部署是 Render 的事。
+| | CI | 部署 |
+|---|---|---|
+| 平台 | GitHub Actions | Render / Vercel |
+| 做什么 | 检查代码 | 构建并运行 |
+| 失败后果 | 流程上不该合并 | 线上没有新版本 |
+| 谁触发 | push / PR | 平台检测到新提交 |
 
+**CI 不负责部署**；部署是 Render / Vercel 的事。
 
 ### 6.3 部署平台
 
@@ -1092,6 +1191,119 @@ git branch --show-current     # 当前分支
 |------|------|------|
 | API | Render | 支持 Dockerfile、健康检查、免费额度 |
 | DB | Neon | 免费 Postgres，**支持 pgvector** |
+
+#### Render 和 Docker 是什么关系
+
+| | Docker | Render |
+|---|---|---|
+| 是什么 | 打包和运行容器的技术 | 运行应用的云平台 |
+| 管什么 | 镜像里有什么、怎么启动 | 机器、网络、域名、TLS、重启、日志 |
+| 类比 | 便当盒 + 菜谱 | 商场里的摊位，提供水电和门牌 |
+
+```text
+代码 + Dockerfile
+  → push 到 GitHub
+    → Render 拉代码
+      → Render 执行 docker build
+        → 启动容器
+          → 分配 URL、健康检查、自动重启
+```
+
+本项目的分工：
+
+- **Dockerfile**：Node、依赖、源码、非 root、启动命令
+- **render.yaml**：Dockerfile 路径、健康检查、环境变量、启动命令
+- **Render**：构建镜像、运行容器、提供公网访问
+
+> Render 不是 Docker 的替代品；它是「帮你运行 Docker 镜像的地方」。
+
+#### render.yaml 和 docker-compose.prod.yml 的区别
+
+| | `docker-compose.prod.yml` | `render.yaml` |
+|---|---|---|
+| 归属 | Docker Compose | Render |
+| 怎么用 | `docker compose up` | Render Blueprint |
+| 范围 | 一台机器上的**多容器** | 一个 **Web Service** |
+| 数据库 | 自己起 `db` 服务 | 外部 Neon |
+| 迁移 | 独立的 `migrate` 服务 | `dockerCommand` 里跑 |
+| 端口 | `ports: 3100:3000` | Render 分配 URL |
+| 数据卷 | 命名卷 `pgdata` | Render Disk（本项目未配） |
+
+**Render 不会读 compose 文件。**
+
+Render 只认两样：
+
+1. **Dockerfile**：怎么构建镜像
+2. **render.yaml**：怎么建服务、填什么环境变量、健康检查路径
+
+`docker-compose.prod.yml` 是给你**本地或自有服务器**用的：
+
+```bash
+docker compose -f docker-compose.prod.yml up -d
+```
+
+它会一次起 db + migrate + app 三个容器。
+
+Render 上没有「三个容器」这个概念：它只跑你一个 app 容器，数据库用 Neon，迁移在启动脚本里做。
+
+> **准确说：**
+>
+> - 在**当前 Render + Neon 方案**里，compose 不参与线上运行
+> - 但 compose **不是「只能本地」**：它可以在任何 Docker 主机上跑（VPS、EC2、家里的服务器）
+> - 如果以后不用 Render，直接在一台云服务器上 `docker compose up -d`，它就成了线上部署方式
+
+> 🟢 **这一段是行业背景，不是部署必会；第一遍可以跳过。**
+
+#### 公司里一般怎么选
+
+| 团队阶段 | 常见选择 |
+|----------|----------|
+| 小团队 / MVP | Render、Railway、Vercel 等 PaaS |
+| 中型团队 | 云服务器 + Docker，或托管容器（ECS、Cloud Run） |
+| 大型团队 | Kubernetes + Terraform + 内部平台 |
+
+> Render 不是大厂标配，但 **Docker、CI、环境变量、健康检查、回滚**这些能力是通用的；
+> 学会它们，换到 ECS/K8s 只是换一层编排。
+
+#### 如果用云服务器
+
+单台 VPS / ECS 上，`docker-compose.prod.yml` 就是部署文件：
+
+```bash
+# 1. 装 Docker 和 compose 插件
+# 2. clone 仓库
+git clone <repo> && cd workmind7/server
+
+# 3. 准备真实环境变量
+cp .env.prod.example .env.prod.local
+# 编辑：POSTGRES_PASSWORD、JWT_SECRET、DEEPSEEK_API_KEY...
+
+# 4. 起全套（db + migrate + app）
+docker compose -f docker-compose.prod.yml --env-file .env.prod.local up -d
+```
+
+然后：
+
+- 用 Nginx / Caddy 反代 `127.0.0.1:3100` → 域名 + HTTPS
+- 防火墙只开 `22`、`80`、`443`
+- 不要把 `3000/3100` 直接暴露到公网
+
+**注意：**
+
+| 项 | 说明 |
+|----|------|
+| 数据库 | 在 compose 里（`pgdata` 卷），要定期 `pg_dump` 备份 |
+| 多台服务器 | compose 只管单机；多台要 K8s / 托管容器 |
+| 用 RDS | 去掉 `db` 服务，`DATABASE_URL` 指向 RDS |
+| 日志 | 配 Docker 日志轮转，避免磁盘写满 |
+
+**Render 帮你做的事，在云服务器上要自己做：**
+
+- 系统更新、Docker 升级
+- TLS 证书（Caddy 可自动）
+- 防火墙
+- 备份
+- 监控告警
 
 **关键坑**：迁移 001 有 `CREATE EXTENSION vector`。
 
@@ -1131,7 +1343,7 @@ Render 蓝图在 [ci/render.yaml](../ci/render.yaml)；
 
 **Q：CI 跑什么？**
 
-> 装依赖、迁移、测试、离线评测、构建镜像；任何一步失败不允许合并。
+> 装依赖、迁移、测试、离线评测、构建镜像；流程上任何一步失败不合并，仓库里用 branch protection 强制。
 
 ## 9. 练习
 
