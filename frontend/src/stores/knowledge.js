@@ -2,7 +2,7 @@
 // 知识库模块状态：文档列表、上传、问答
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
-import http, { fetchStream } from '@/utils/http.js'
+import http, { fetchStream, TOKEN_KEY, API_BASE } from '@/utils/http.js'
 import { useAppStore } from './app.js'
 
 export const useKnowledgeStore = defineStore('knowledge', () => {
@@ -39,7 +39,11 @@ export const useKnowledgeStore = defineStore('knowledge', () => {
       // 用原生 XMLHttpRequest 监听上传进度（axios 也可以，用 onUploadProgress）
       const result = await new Promise((resolve, reject) => {
         const xhr = new XMLHttpRequest()
-        xhr.open('POST', '/api/knowledge/documents')
+        // 原生 XHR 不会经过 axios 拦截器，必须手动带 token 和 API 基地址
+        xhr.open('POST', `${API_BASE}/knowledge/documents`)
+
+        const token = localStorage.getItem(TOKEN_KEY)
+        if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`)
 
         xhr.upload.addEventListener('progress', (e) => {
           if (e.lengthComputable) {
