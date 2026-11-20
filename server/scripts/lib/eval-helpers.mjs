@@ -11,8 +11,12 @@ import { ingestDocument, getDocRegistry } from '../../src/services/rag/ingest.js
 export async function ingestCorpus({ root, corpusDir, userId }) {
   const files = (await fs.readdir(corpusDir)).filter((f) => f.endsWith('.md')).sort()
 
+  // CI 是干净环境，uploads/ 被 gitignore，不存在；先建目录再拷贝
+  const uploadsDir = path.join(root, 'uploads')
+  await fs.mkdir(uploadsDir, { recursive: true })
+
   for (const file of files) {
-    const tmpPath = path.join(root, 'uploads', `eval_${Date.now()}_${file}`)
+    const tmpPath = path.join(uploadsDir, `eval_${Date.now()}_${file}`)
     await fs.copyFile(path.join(corpusDir, file), tmpPath)
 
     await ingestDocument({
