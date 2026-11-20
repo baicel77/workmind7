@@ -1,91 +1,96 @@
 // server/src/index.js
-// 服务端入口：注册中间件、路由、启动服务
-import express from 'express'
-import helmet from 'helmet'
-import compression from 'compression'
-import cors from 'cors'
-import { validateConfig, config } from './config/index.js'
-import { requestLogger } from './middleware/index.js'
-import { errorMiddleware } from './utils/errors.js'
+// ─────────────────────────────────────────────────────────────
+// 进程入口：监听端口 + 优雅退出。
+// 应用本身的构建在 app.js（方便测试用 supertest 直接打 app）。
+// ─────────────────────────────────────────────────────────────
+import { app } from './app.js'
+import { config, describeConfig } from './config/index.js'
 import { logger } from './utils/logger.js'
-import { chatRouter } from './routes/chat.js'
-import { knowledgeRouter } from './routes/knowledge.js'
-import { agentRouter } from './routes/agent.js'
-import { workflowRouter } from './routes/workflow.js'
-import { erpRouter } from './routes/erp.js'
-import { promptRouter } from './routes/prompt.js'
-import { monitorRouter } from './routes/monitor.js'
-import { healthRouter } from './routes/health.js'
+import { getInFlight, onDrained } from './middleware/index.js'
+import { closeDependencies } from './services/deps.js'
+import { abortAll, activeAborts } from './utils/abort.js'
 
-// 启动前校验配置
-validateConfig()
-
-const app = express()
-
-// ── 基础中间件 ─────────────────────────────────────────────────
-app.use(helmet({ contentSecurityPolicy: false }))
-// app.use(compression())
-app.use(compression({
-  filter: (req, res) => {
-    const ct = res.getHeader('Content-Type') || ''
-    if (ct.includes('text/event-stream')) return false
-    return compression.filter(req, res)
-  }
-}))
-app.use(cors({
-  origin: config.app.allowedOrigins,
-  credentials: true,
-}))
-app.use(express.json({ limit: '5mb' }))
-app.use(requestLogger)
-
-// ── 路由注册 ───────────────────────────────────────────────────
-app.use('/health',        healthRouter)
-app.use('/api/chat',      chatRouter)
-app.use('/api/knowledge', knowledgeRouter)
-app.use('/api/agent',     agentRouter)
-app.use('/api/workflow',  workflowRouter)
-app.use('/api/erp',       erpRouter)
-app.use('/api/prompt',    promptRouter)
-app.use('/api/monitor',   monitorRouter)
-
-
-// 404
-app.use('*', (req, res) => {
-  res.status(404).json({ error: { message: '接口不存在' } })
-})
-
-// 错误处理（必须在所有路由之后）
-app.use(errorMiddleware)
-
-// ── 启动 ───────────────────────────────────────────────────────
 const server = app.listen(config.app.port, () => {
-  logger.info('server started', {
-    port: config.app.port,
-    env:  config.app.env,
+  logger.info('server.started', {
+    url: `http://localhost:${config.app.port}`,
+    ...describeConfig(),
   })
-  console.log(`\n🚀 WorkMind Server 已启动`)
-  console.log(`   地址: http://localhost:${config.app.port}`)
-  console.log(`   健康检查: http://localhost:${config.app.port}/health\n`)
 })
 
-// ── 优雅退出 ───────────────────────────────────────────────────
-async function shutdown(signal) {
-  logger.info('shutdown', { signal })
-  server.close(() => {
-    logger.info('server closed')
-    process.exit(0)
-  })
-  // 最多等 10s
-  setTimeout(() => process.exit(1), 10000)
-}
+// 教学点：keepAliveTimeout 必须比负载均衡器的 idle timeout 长，
+// 否则会出现「LB 以为连接可用，后端刚好关掉」的 502 闪断。
+server.keepAliveTimeout = 65_000
+server.headersTimeout = 66_000
 
-process.on('SIGTERM', () => shutdown('SIGTERM'))
-process.on('SIGINT',  () => shutdown('SIGINT'))
-
-process.on('uncaughtException', (err) => {
-  logger.error('uncaughtException', { error: err.message })
+server.on('error', (err) => {
+  logger.fatal('server.listen_failed', { err })
   process.exit(1)
 })
 
-export default app
+// ── 优雅退出 ──────────────────────────────────────────────────
+const SHUTDOWN_TIMEOUT_MS = 10_000
+let shuttingDown = false
+
+async function shutdown(signal) {
+  if (shuttingDown) {
+    logger.warn('server.shutdown.ignored', { signal })
+    return
+  }
+  shuttingDown = true
+
+  logger.info('server.shutdown.start', {
+    signal,
+    inFlight: getInFlight(),
+  })
+
+  // 兜底：K8s 默认 30s 后 SIGKILL，这里 10s 还没完就自己退，避免死等
+  const forceExit = setTimeout(() => {
+    logger.error('server.shutdown.force_exit', { inFlight: getInFlight() })
+    process.exit(1)
+  }, SHUTDOWN_TIMEOUT_MS)
+  forceExit.unref()
+
+  // 1. 停止接收新连接
+  server.close()
+  // 2. 立刻断掉空闲的 keep-alive 连接，不用等 keepAliveTimeout
+  server.closeIdleConnections?.()
+
+  // 3. 中止所有在途的模型调用 / SSE 流。
+  //    不中止的话，一个挂着的 SSE 会让 onDrained() 一直等。
+  const streamCount = activeAborts()
+  if (streamCount > 0) {
+    logger.info('server.shutdown.aborting_streams', { count: streamCount })
+    abortAll(new Error('服务正在关闭'))
+  }
+
+  // 4. 等在途请求处理完
+  await onDrained()
+  logger.info('server.shutdown.drained')
+
+  // 5. 关闭依赖（数据库连接池等）
+  await closeDependencies()
+
+  clearTimeout(forceExit)
+  logger.info('server.shutdown.complete')
+  // 6. 异步日志刷盘后再退出，否则最后几条日志会丢
+  logger.flush(() => process.exit(0))
+}
+
+process.on('SIGTERM', () => shutdown('SIGTERM'))
+process.on('SIGINT', () => shutdown('SIGINT'))
+
+// 未捕获异常：进程状态已不可信，必须退出，让编排系统重启
+process.on('uncaughtException', (err) => {
+  logger.fatal('process.uncaught_exception', { err })
+  logger.flush(() => process.exit(1))
+})
+
+// 未处理的 Promise rejection：通常是忘了 await。
+// 记录并告警，但不直接退出（可能只是个无关紧要的后台任务）。
+process.on('unhandledRejection', (reason) => {
+  logger.error('process.unhandled_rejection', {
+    err: reason instanceof Error ? reason : { message: String(reason) },
+  })
+})
+
+export default server

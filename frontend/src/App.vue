@@ -1,36 +1,48 @@
 <!-- frontend/src/App.vue -->
-<!-- 根布局：左侧边栏导航 + 右侧主内容区 -->
+<!-- 根布局：登录页独立，登录后才是「侧边栏 + 顶栏 + 内容区」 -->
 <template>
   <div class="app-layout" :data-theme="theme">
-    <!-- 左侧导航侧边栏 -->
-    <AppSidebar />
-
-    <!-- 右侧主区域 -->
-    <div class="main-area">
-      <!-- 顶部栏 -->
-      <AppHeader />
-
-      <!-- 页面内容（路由切换区） -->
-      <main class="page-content">
-        <RouterView />
-      </main>
+    <!-- 公开页（登录/注册）：不显示侧边栏和顶栏 -->
+    <div v-if="isPublic" class="public-area">
+      <RouterView />
     </div>
 
-    <!-- 全局 Toast 提示（挂在最外层，不受任何布局限制） -->
+    <!-- 登录后的主布局 -->
+    <template v-else>
+      <AppSidebar />
+      <div class="main-area">
+        <AppHeader />
+        <main class="page-content">
+          <RouterView />
+        </main>
+      </div>
+    </template>
+
+    <!-- 全局 Toast 提示 -->
     <ToastList />
   </div>
 </template>
 
 <script setup>
-import { computed } from 'vue'
-import { RouterView } from 'vue-router'
+import { computed, onMounted } from 'vue'
+import { RouterView, useRoute } from 'vue-router'
 import AppSidebar from '@/components/layout/AppSidebar.vue'
 import AppHeader from '@/components/layout/AppHeader.vue'
 import ToastList from '@/components/common/ToastList.vue'
 import { useAppStore } from '@/stores/app.js'
+import { useUserStore } from '@/stores/user.js'
 
 const appStore = useAppStore()
+const userStore = useUserStore()
+const route = useRoute()
+
 const theme = computed(() => appStore.theme)
+const isPublic = computed(() => route.meta.public === true)
+
+// 刷新页面后：有 token 但内存里没有用户信息，补拉一次
+onMounted(() => {
+  userStore.fetchMe()
+})
 </script>
 
 <style scoped>
@@ -40,6 +52,12 @@ const theme = computed(() => appStore.theme)
   height: 100vh;
   overflow: hidden;
   background: var(--color-bg);
+}
+
+.public-area {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
 }
 
 .main-area {

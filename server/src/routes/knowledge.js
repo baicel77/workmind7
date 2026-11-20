@@ -3,10 +3,12 @@
 import express from 'express'
 import multer from 'multer'
 import path from 'path'
+import fs from 'node:fs/promises'
 import { ingestDocument, getDocRegistry, deleteDocument } from '../services/rag/ingest.js'
 import { ragQueryStream } from '../services/rag/query.js'
-import { rateLimiter } from '../middleware/index.js'
-import { sendSseError } from '../utils/errors.js'
+import { rateLimiter, llmRateLimiter } from '../middleware/index.js'
+import { AppError, sendSseError } from '../utils/errors.js'
+import { assertUploadSafe, sanitizeFileName } from '../utils/file.js'
 import { logger } from '../utils/logger.js'
 import { recordApiCall } from './monitor.js'
 
@@ -42,43 +44,65 @@ const upload = multer({
 // ── POST /api/knowledge/documents ─────────────────────────────
 // 上传文档并入库
 // 支持两种方式：1) 上传文件  2) 直接传文本内容
-knowledgeRouter.post('/documents', rateLimiter, async (req, res) => {
-  // 先尝试文件上传
+knowledgeRouter.post('/documents', rateLimiter, (req, res, next) => {
+  // multer 的业务逻辑用回调形式，这里手动接住它的错误，
+  // 否则会绕过统一错误处理
   upload.single('file')(req, res, async (uploadErr) => {
+    if (uploadErr) {
+      return next(
+        new AppError('VALIDATION_FAILED', {
+          message: uploadErr.message || '文件上传失败',
+          expose: true,
+        })
+      )
+    }
+
+    const cleanup = async () => {
+      if (req.file?.path) await fs.unlink(req.file.path).catch(() => {})
+    }
+
     try {
       let docMeta
 
       if (req.file) {
-        // 方式1：上传文件
+        const originalName = sanitizeFileName(req.file.originalname)
+        const ext = path.extname(originalName).toLowerCase()
+
+        // 扩展名只是第一道门。真正的类型判断要看文件头 ——
+        // 客户端可以把任何文件改名成 .pdf
+        await assertUploadSafe(req.file.path, ext)
+
         docMeta = await ingestDocument({
+          userId: req.user.id,
           filePath: req.file.path,
-          fileName: req.file.originalname,
-          title:    req.body.title || req.file.originalname.replace(/\.[^.]+$/, ''),
+          fileName: originalName,
+          title: req.body.title || originalName.replace(/\.[^.]+$/, ''),
           category: req.body.category || '通用',
-          mimeType: req.file.mimetype,
         })
       } else if (req.body.content) {
-        // 方式2：直接传文本（前端粘贴内容）
-        // 先写到临时文件，再走统一入库流程
-        const fs = await import('fs/promises')
+        // 直接粘贴文本：先落临时文件，再走统一入库流程
         const tmpPath = `./uploads/tmp_${Date.now()}.txt`
         await fs.writeFile(tmpPath, req.body.content, 'utf-8')
 
         docMeta = await ingestDocument({
+          userId: req.user.id,
           filePath: tmpPath,
-          fileName: (req.body.title || '文本内容') + '.txt',
-          title:    req.body.title || '未命名文档',
+          fileName: `${sanitizeFileName(req.body.title || '文本内容')}.txt`,
+          title: req.body.title || '未命名文档',
           category: req.body.category || '通用',
-          mimeType: 'text/plain',
         })
       } else {
-        return res.status(400).json({ error: { message: '请上传文件或提供文本内容' } })
+        throw new AppError('BAD_REQUEST', {
+          message: '请上传文件或提供文本内容',
+          expose: true,
+        })
       }
 
       res.json({ success: true, document: docMeta })
     } catch (err) {
-      logger.error('knowledge: ingest error', { error: err.message })
-      res.status(500).json({ error: { message: err.message || '文档处理失败' } })
+      // 处理失败要删掉临时文件，否则上传目录会越积越多
+      await cleanup()
+      next(err)
     }
   })
 })
@@ -86,7 +110,7 @@ knowledgeRouter.post('/documents', rateLimiter, async (req, res) => {
 // ── GET /api/knowledge/documents ──────────────────────────────
 // 获取所有已入库的文档
 knowledgeRouter.get('/documents', (req, res) => {
-  const docs = getDocRegistry()
+  const docs = getDocRegistry(req.user.id)
   const { category } = req.query
 
   const filtered = category
@@ -100,7 +124,7 @@ knowledgeRouter.get('/documents', (req, res) => {
 // 删除文档（从向量库和注册表中删除）
 knowledgeRouter.delete('/documents/:docId', async (req, res) => {
   try {
-    await deleteDocument(req.params.docId)
+    await deleteDocument(req.params.docId, req.user.id)
     res.json({ success: true })
   } catch (err) {
     res.status(404).json({ error: { message: err.message } })
@@ -109,7 +133,7 @@ knowledgeRouter.delete('/documents/:docId', async (req, res) => {
 
 // ── POST /api/knowledge/query/stream ──────────────────────────
 // RAG 问答（流式）：先推送来源，再流式推送回答
-knowledgeRouter.post('/query/stream', rateLimiter, async (req, res) => {
+knowledgeRouter.post('/query/stream', llmRateLimiter, async (req, res) => {
   const { question, category } = req.body
 
   if (!question?.trim()) {
@@ -132,7 +156,7 @@ knowledgeRouter.post('/query/stream', rateLimiter, async (req, res) => {
   try {
     send('status', { message: '正在检索相关文档...' })
 
-    const { sources, streamAnswer } = await ragQueryStream(question, { category })
+    const { sources, streamAnswer } = await ragQueryStream(question, { category, userId: req.user.id })
 
     // 先推送检索到的来源（让用户看到在参考哪些文档）
     send('sources', { sources })
@@ -185,7 +209,7 @@ knowledgeRouter.post('/query/stream', rateLimiter, async (req, res) => {
 // ── GET /api/knowledge/categories ─────────────────────────────
 // 获取所有分类（前端筛选用）
 knowledgeRouter.get('/categories', (req, res) => {
-  const docs = getDocRegistry()
+  const docs = getDocRegistry(req.user.id)
   const categories = [...new Set(docs.map(d => d.category))]
   res.json({
     categories: [

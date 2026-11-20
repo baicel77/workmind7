@@ -6,11 +6,13 @@ import { RunnablePassthrough, RunnableSequence } from '@langchain/core/runnables
 import { chatModel } from '../model.js'
 import { getVectorStore } from './ingest.js'
 import { logger } from '../../utils/logger.js'
+import { recordSpan } from '../../utils/trace.js'
 
 // ── 相似度阈值：低于此值的文档不纳入参考 ─────────────────────
 // 0 = 完全无关，1 = 完全相同
 // 0.3 是经验值：太高会漏掉相关文档，太低引入噪音
-const SIMILARITY_THRESHOLD = 0.3
+// 注意：不同 embedding 模型的相似度分布不同，换模型必须重新校准
+export const SIMILARITY_THRESHOLD = 0.3
 
 // ── 检索相关文档 ───────────────────────────────────────────────
 /**
@@ -19,35 +21,54 @@ const SIMILARITY_THRESHOLD = 0.3
  * @param {string}   options.category  - 可选：只在指定分类里搜索
  * @param {number}   options.k         - 返回文档数量（默认4）
  */
-export async function retrieveDocs(question, { category, k = 4 } = {}) {
-  const vs = await getVectorStore()
+export async function retrieveDocs(question, {
+  userId,
+  category,
+  k = 4,
+  // 评测需要看排序，不受阈值过滤影响；业务默认仍用阈值
+  minScore = SIMILARITY_THRESHOLD,
+} = {}) {
+  const startedAt = performance.now()
+  let docCount = 0
 
-  // MemoryVectorStore 的 filter 是函数形式
-  const filter = category
-    ? (doc) => doc.metadata.category === category
-    : undefined
+  try {
+    const vs = await getVectorStore()
 
-  const results = await vs.similaritySearchWithScore(question, k, filter)
+    // 检索必须按用户隔离：否则 A 上传的文档会被 B 的问题检索到。
+    // 这里先做「必须匹配 userId」，再叠加可选的 category 过滤。
+    const filter = (doc) => {
+      if (doc.metadata.userId !== userId) return false
+      if (category && doc.metadata.category !== category) return false
+      return true
+    }
 
-  // 过滤掉相似度太低的结果
-  const relevant = results.filter(([, score]) => score > SIMILARITY_THRESHOLD)
+    const results = await vs.similaritySearchWithScore(question, k, filter)
 
-  logger.info('rag: retrieved docs', {
-    question: question.slice(0, 40),
-    total: results.length,
-    relevant: relevant.length,
-    topScore: results[0]?.[1]?.toFixed(3),
-  })
+    // 过滤掉相似度太低的结果
+    const relevant = results.filter(([, score]) => score > minScore)
+    docCount = relevant.length
 
-  return relevant.map(([doc, score]) => ({
-    content:  doc.pageContent,
-    score:    parseFloat(score.toFixed(3)),
-    title:    doc.metadata.title || '未知来源',
-    docId:    doc.metadata.docId,
-    category: doc.metadata.category,
-    // 展示给用户的简短预览
-    preview:  doc.pageContent.slice(0, 80).replace(/\n/g, ' ') + '...',
-  }))
+    logger.info('rag: retrieved docs', {
+      question: question.slice(0, 40),
+      total: results.length,
+      relevant: relevant.length,
+      topScore: results[0]?.[1]?.toFixed(3),
+    })
+
+    return relevant.map(([doc, score]) => ({
+      content:  doc.pageContent,
+      score:    parseFloat(score.toFixed(3)),
+      title:    doc.metadata.title || '未知来源',
+      fileName: doc.metadata.fileName || '',
+      docId:    doc.metadata.docId,
+      category: doc.metadata.category,
+      // 展示给用户的简短预览
+      preview:  doc.pageContent.slice(0, 80).replace(/\n/g, ' ') + '...',
+    }))
+  } finally {
+    // 即使检索抛错也记录耗时：失败本身也是可观测信息
+    recordSpan('retrieve', performance.now() - startedAt, { k, docs: docCount })
+  }
 }
 
 // ── RAG Prompt 模板 ───────────────────────────────────────────

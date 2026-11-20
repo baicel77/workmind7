@@ -1,0 +1,78 @@
+# server/docker-compose.prod.yml
+# ─────────────────────────────────────────────────────────────
+# 一键起全套：Postgres + 迁移任务 + 应用
+#
+# 和 dev 版 (docker-compose.dev.yml) 的区别：
+# - dev：只起数据库，应用跑在宿主机（热更新）
+# - prod：应用也进容器，迁移作为独立的一次性任务
+#
+# 关键设计：迁移不是塞在应用启动逻辑里，而是一个独立服务。
+# 原因：多实例滚动发布时，每个实例都执行迁移会冲突；
+# 用独立任务 + 数据库 advisory lock 才是可预测的。
+# ─────────────────────────────────────────────────────────────
+name: workmind
+
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-workmind}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?必须设置 POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-workmind}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-workmind} -d ${POSTGRES_DB:-workmind}"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  migrate:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    # 迁移跑完就退出，不要一直重启
+    restart: "no"
+    command: ["node", "scripts/migrate.mjs"]
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-workmind}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-workmind}
+    depends_on:
+      db:
+        condition: service_healthy
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${APP_PORT:-3000}:3000"
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DATABASE_URL: postgres://${POSTGRES_USER:-workmind}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-workmind}
+      JWT_SECRET: ${JWT_SECRET:?必须设置 JWT_SECRET（至少 32 字符）}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:?必须设置 DEEPSEEK_API_KEY}
+      ZHIPU_API_KEY: ${ZHIPU_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-auto}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:5173}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    volumes:
+      # 上传的文件要持久化，否则容器重建就丢了
+      - uploads:/app/uploads
+    depends_on:
+      migrate:
+        # 迁移成功之后才启动应用 —— 这比在启动脚本里 sleep 靠谱
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/health/ready"]
+      interval: 15s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+
+volumes:
+  pgdata:
+  uploads:

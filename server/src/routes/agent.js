@@ -2,7 +2,7 @@
 // Agent 路由：流式执行任务，实时推送每一步状态
 import express from 'express'
 import { runAgent, getToolList } from '../services/agent/agent.js'
-import { rateLimiter, securityCheck, validateChat } from '../middleware/index.js'
+import { llmRateLimiter, securityCheck } from '../middleware/index.js'
 import { sendSseError } from '../utils/errors.js'
 import { logger } from '../utils/logger.js'
 import { recordApiCall } from './monitor.js'
@@ -12,7 +12,7 @@ export const agentRouter = express.Router()
 // ── POST /api/agent/run ────────────────────────────────────────
 // 执行 Agent 任务，SSE 流式推送执行步骤
 agentRouter.post('/run',
-  rateLimiter,
+  llmRateLimiter,
   securityCheck,
   async (req, res) => {
     const { task } = req.body

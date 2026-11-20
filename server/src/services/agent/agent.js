@@ -124,7 +124,6 @@ export async function runAgent(task, onEvent) {
         if (typeof result === 'string') {
           try { result = JSON.parse(result) } catch {}
         }
-        // console.log('result', { result, resultText: JSON.stringify(result) })
         onEvent('tool_result', {
           toolName: name,
           result,

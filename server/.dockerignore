@@ -1,0 +1,27 @@
+# 构建上下文要排除的东西
+# 镜像里不需要源码以外的任何本地产物
+node_modules
+.pnpm-store
+.npm
+
+# 密钥绝不进镜像
+.env
+.env.*
+!.env.example
+!.env.prod.example
+
+# 运行时数据
+uploads
+*.log
+
+# 开发/测试/文档产物
+test
+coverage
+vitest.config.js
+docs
+eval/reports
+eval/corpus
+eval/datasets
+
+# 系统垃圾
+.DS_Store

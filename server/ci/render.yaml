@@ -1,0 +1,47 @@
+# render.yaml
+# ─────────────────────────────────────────────────────────────
+# ⚠️ 放到仓库根目录后，Render 可以直接「一键创建」Web Service。
+#    在 server/ 目录执行：
+#      cp ci/render.yaml ../render.yaml
+#
+# 设计说明：
+# - 数据库不写在蓝图里，而是通过 DATABASE_URL 环境变量注入。
+#   原因：迁移 001 需要 pgvector 扩展，Neon 免费版支持；部分平台的免费库不支持。
+#   把数据库选择权留给你，比在蓝图里赌一个默认值可靠。
+# - JWT_SECRET 用 generateValue 自动生成，不用手填、也不会进仓库。
+# - 其余密钥用 sync: false，首次创建时在 Render 控制台填。
+# ─────────────────────────────────────────────────────────────
+services:
+  - type: web
+    name: workmind-api
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./server/Dockerfile
+    dockerContext: ./server
+    healthCheckPath: /health/ready
+    # 启动前先跑迁移，再启动应用；多实例时迁移脚本里的 advisory lock 会串行化
+    dockerCommand: sh -c "node scripts/migrate.mjs && exec node src/index.js"
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "3000"
+      - key: LOG_LEVEL
+        value: info
+      # Neon 连接串，记得带 ?sslmode=require
+      - key: DATABASE_URL
+        sync: false
+      # 自动生成 32+ 字符的随机值
+      - key: JWT_SECRET
+        generateValue: true
+      - key: DEEPSEEK_API_KEY
+        sync: false
+      - key: ZHIPU_API_KEY
+        sync: false
+      - key: EMBEDDING_PROVIDER
+        value: zhipu
+      # 前端部署后的域名，逗号分隔，不要用 *
+      - key: ALLOWED_ORIGINS
+        sync: false

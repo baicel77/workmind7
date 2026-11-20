@@ -4,6 +4,14 @@
 import { tool } from '@langchain/core/tools'
 import { z } from 'zod'
 import { logger } from '../../utils/logger.js'
+import { getContext } from '../../utils/context.js'
+import { evaluateExpression } from '../../utils/safe-math.js'
+import {
+  PolicyError,
+  assertNotifyTarget,
+  assertNotifyPayload,
+  assertReportContent,
+} from './policy.js'
 
 // ── 工具1：联网搜索 ────────────────────────────────────────────
 // 生产环境对接真实搜索 API（Tavily、SerpAPI、Bing Search）
@@ -45,9 +53,12 @@ export const readDocTool = tool(
     logger.info('tool:read_doc', { question })
 
     try {
-      // 复用第二章的 RAG 检索
+      // 用户 id 从请求上下文取（requireAuth 已经写进去了）
+      const { userId } = getContext()
+      if (!userId) return '当前请求没有登录用户，无法检索知识库。'
+
       const { retrieveDocs } = await import('../rag/query.js')
-      const docs = await retrieveDocs(question, { k: 3 })
+      const docs = await retrieveDocs(question, { userId, k: 3 })
 
       if (!docs.length) return `知识库中未找到关于"${question}"的相关内容。`
 
@@ -73,12 +84,9 @@ export const calculateTool = tool(
     logger.info('tool:calculate', { expression })
 
     try {
-      // 只允许纯数学表达式，防止代码注入
-      const safeExpr = expression.replace(/[^0-9+\-*/().,\s%]/g, '').trim()
-      if (!safeExpr) return '无效的数学表达式'
-
-      // eslint-disable-next-line no-new-func
-      const result = Function(`"use strict"; return (${safeExpr})`)()
+      // 用解析器求值，而不是 eval/Function。
+      // 字符白名单 + Function 仍然有被绕过的风险；解析器根本不执行代码。
+      const result = evaluateExpression(expression)
       return `计算结果：${expression} = ${result}`
     } catch (e) {
       return `计算失败：${e.message}`
@@ -149,6 +157,16 @@ export const writeReportTool = tool(
   async ({ title, content, format }) => {
     logger.info('tool:write_report', { title, format })
 
+    try {
+      assertReportContent(title, content)
+    } catch (err) {
+      if (err instanceof PolicyError) {
+        logger.warn('tool:write_report_denied', { code: err.code })
+        return JSON.stringify({ success: false, error: err.message, policy: err.code })
+      }
+      throw err
+    }
+
     const timestamp = new Date().toISOString().slice(0, 19).replace('T', ' ')
     const report = `# ${title}
 
@@ -188,6 +206,19 @@ ${content}
 export const sendNotifyTool = tool(
   async ({ to, subject, message, channel }) => {
     logger.info('tool:send_notify', { to, subject, channel })
+
+    // 这里是注入防御的真正边界：模型可以建议发给谁，但工具必须裁决。
+    // 即使模型被诱导要求「给所有人发通知」，这里也会拒绝。
+    try {
+      assertNotifyTarget(to)
+      assertNotifyPayload(subject, message)
+    } catch (err) {
+      if (err instanceof PolicyError) {
+        logger.warn('tool:send_notify_denied', { code: err.code, to: String(to).slice(0, 40) })
+        return JSON.stringify({ success: false, error: err.message, policy: err.code })
+      }
+      throw err
+    }
 
     // 模拟发送（生产接真实的飞书/钉钉/邮件 API）
     await new Promise(r => setTimeout(r, 200))  // 模拟网络延迟

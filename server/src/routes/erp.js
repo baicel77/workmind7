@@ -3,7 +3,7 @@
 import express from 'express'
 import { parseExpenseForm, parseLeaveForm, checkCompliance } from '../services/erp/parser.js'
 import { runApprovalFlow, APPROVAL_ROLES } from '../services/erp/approval.js'
-import { rateLimiter } from '../middleware/index.js'
+import { llmRateLimiter } from '../middleware/index.js'
 import { sendSseError } from '../utils/errors.js'
 import { logger } from '../utils/logger.js'
 import { recordApiCall } from './monitor.js'
@@ -15,7 +15,7 @@ const applications = new Map()
 
 // ── POST /api/erp/parse ────────────────────────────────────────
 // 自然语言 → 结构化表单（非流式，快速返回）
-erpRouter.post('/parse', rateLimiter, async (req, res) => {
+erpRouter.post('/parse', llmRateLimiter, async (req, res) => {
   const { text, formType } = req.body
 
   if (!text?.trim()) {
@@ -46,7 +46,7 @@ erpRouter.post('/parse', rateLimiter, async (req, res) => {
 
 // ── POST /api/erp/submit/stream ────────────────────────────────
 // 提交申请，启动 Multi-Agent 审批流（SSE 流式推送审批对话）
-erpRouter.post('/submit/stream', rateLimiter, async (req, res) => {
+erpRouter.post('/submit/stream', llmRateLimiter, async (req, res) => {
   const { formData, formType, applicantName } = req.body
 
   if (!formData || !formType) {

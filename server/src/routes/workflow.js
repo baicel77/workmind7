@@ -2,7 +2,7 @@
 // 工作流路由：启动/查询/推进/获取结果
 import express from 'express'
 import { WORKFLOW_BUILDERS, WORKFLOW_META } from '../services/workflow/workflows.js'
-import { rateLimiter } from '../middleware/index.js'
+import { llmRateLimiter } from '../middleware/index.js'
 import { sendSseError } from '../utils/errors.js'
 import { logger } from '../utils/logger.js'
 import { recordApiCall } from './monitor.js'
@@ -21,7 +21,7 @@ workflowRouter.get('/templates', (req, res) => {
 // ── POST /api/workflow/start/stream ────────────────────────────
 // 启动工作流，SSE 实时推送每个节点的执行状态
 // 工作流会在 human_review 节点前自动暂停，推送 paused 事件
-workflowRouter.post('/start/stream', rateLimiter, async (req, res) => {
+workflowRouter.post('/start/stream', llmRateLimiter, async (req, res) => {
   const { workflowId, input } = req.body
 
   if (!workflowId || !WORKFLOW_BUILDERS[workflowId]) {
@@ -81,11 +81,9 @@ workflowRouter.post('/start/stream', rateLimiter, async (req, res) => {
         if (nodeInMeta) {
           // 输出一些预览内容给前端
           const output = event.data?.output
-          console.log('-------output', output)
           let preview = ''
           if (output && typeof output === 'object') {
             const firstVal = Object.values(output)[0]
-            console.log('-------firstVal', firstVal)
             if (typeof firstVal === 'string' && firstVal) {
               preview = firstVal.slice(0, 80) + (firstVal.length > 80 ? '...' : '')
             }
@@ -149,7 +147,7 @@ workflowRouter.post('/start/stream', rateLimiter, async (req, res) => {
 
 // ── POST /api/workflow/resume/stream ───────────────────────────
 // 恢复被暂停的工作流（注入人工反馈后继续执行）
-workflowRouter.post('/resume/stream', rateLimiter, async (req, res) => {
+workflowRouter.post('/resume/stream', llmRateLimiter, async (req, res) => {
   const { threadId, feedback } = req.body
 
   const wf = activeWorkflows.get(threadId)
@@ -211,7 +209,6 @@ workflowRouter.post('/resume/stream', rateLimiter, async (req, res) => {
 
     // 获取最终结果
     const finalState = await graph.getState(config)
-    console.log('-------finalState', finalState)
     const result = finalState.values[meta.resultKey] || ''
 
     send('completed', { threadId, result })

@@ -18,10 +18,13 @@
         <el-icon><Warning /></el-icon> 今日用量已达 {{ budgetAlert }}，请注意控制
       </div>
 
-      <!-- 用户头像（演示用） -->
-      <div class="user-info">
-        <div class="user-avatar">大</div>
-        <span class="user-name">大伟</span>
+      <!-- 当前用户 + 退出 -->
+      <div v-if="userStore.isLoggedIn" class="user-block">
+        <div class="user-info">
+          <div class="user-avatar">{{ avatarChar }}</div>
+          <span class="user-name">{{ displayName }}</span>
+        </div>
+        <button class="logout-btn" type="button" @click="logout">退出</button>
       </div>
     </div>
   </header>
@@ -31,9 +34,28 @@
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { useMonitorStore } from '@/stores/monitor.js'
+import { useUserStore } from '@/stores/user.js'
+import { useChatStore } from '@/stores/chat.js'
 
 const route = useRoute()
 const monitorStore = useMonitorStore()
+const userStore = useUserStore()
+const chatStore = useChatStore()
+
+// 用户信息来自 /auth/me；没有昵称时退回邮箱
+const displayName = computed(() =>
+  userStore.user?.displayName || userStore.user?.email || '用户'
+)
+const avatarChar = computed(() =>
+  (displayName.value || '用').slice(0, 1).toUpperCase()
+)
+
+function logout() {
+  userStore.logout()
+  chatStore.reset()
+  // 整页刷新，清掉所有模块的内存状态，避免串账号
+  window.location.assign('/login')
+}
 
 // 各页面的标题和描述（icon 使用 Element Plus 图标名）
 const pageMeta = {
@@ -107,16 +129,34 @@ const budgetAlert = computed(() => monitorStore.budgetWarning)
   animation: fadeIn .3s ease;
 }
 
+.user-block {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .user-info {
   display: flex;
   align-items: center;
   gap: 8px;
-  cursor: pointer;
   padding: 6px 10px;
   border-radius: var(--radius-md);
-  transition: background var(--transition);
 }
-.user-info:hover { background: var(--color-border-light); }
+
+.logout-btn {
+  padding: 6px 12px;
+  font-size: 12px;
+  color: var(--color-text-sub);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  transition: all var(--transition);
+}
+.logout-btn:hover {
+  color: var(--color-danger);
+  border-color: var(--color-danger);
+}
 
 .user-avatar {
   width: 30px;

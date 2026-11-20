@@ -1,0 +1,5 @@
+# 本地 Docker CLI 配置（沙箱内构建时重定向到这里）
+.docker/
+
+# 本地生产环境变量（含密钥）
+.env.prod.local

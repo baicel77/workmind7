@@ -3,7 +3,8 @@
 import fs from 'fs/promises'
 import path from 'path'
 import { RecursiveCharacterTextSplitter } from '@langchain/textsplitters'
-import { embeddings } from '../model.js'
+import { embeddings } from '../embeddings.js'
+import { config } from '../../config/index.js'
 import { logger } from '../../utils/logger.js'
 
 // 单次入库最多 300 个 chunk，防止 embedding API 调用过多
@@ -75,10 +76,6 @@ let vectorStore = null
 export async function getVectorStore() {
   if (vectorStore) return vectorStore
 
-  if (!embeddings) {
-    throw new Error('未配置 ZHIPU_API_KEY，无法使用 RAG 功能')
-  }
-
   vectorStore = new MemoryVectorStore()
   logger.info('rag: memory vector store initialized')
   return vectorStore
@@ -87,12 +84,15 @@ export async function getVectorStore() {
 // ── 文档元数据注册表 ──────────────────────────────────────────
 const docRegistry = new Map()
 
-export function getDocRegistry() {
-  return [...docRegistry.values()]
+export function getDocRegistry(userId) {
+  if (!userId) return []
+  return [...docRegistry.values()].filter((doc) => doc.userId === userId)
 }
 
-export function getDoc(docId) {
-  return docRegistry.get(docId) || null
+export function getDoc(docId, userId) {
+  const doc = docRegistry.get(docId)
+  if (!doc || doc.userId !== userId) return null
+  return doc
 }
 
 // ── 文本提取：根据文件类型读取内容 ───────────────────────────
@@ -173,7 +173,8 @@ async function extractText(filePath) {
 }
 
 // ── 核心：文档入库 ─────────────────────────────────────────────
-export async function ingestDocument({ filePath, fileName, title, category = '通用' }) {
+export async function ingestDocument({ userId, filePath, fileName, title, category = '通用' }) {
+  if (!userId) throw new Error('ingestDocument 需要 userId（知识库按用户隔离）')
   const docId = `doc_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
 
   logger.info('rag: ingesting document', { docId, title, category })
@@ -186,14 +187,23 @@ export async function ingestDocument({ filePath, fileName, title, category = '�
 
   // 2. 文档分片
   const splitter = new RecursiveCharacterTextSplitter({
-    chunkSize:    500,
-    chunkOverlap: 50,
+    chunkSize:    config.rag.chunkSize,
+    chunkOverlap: config.rag.chunkOverlap,
     separators: ['\n\n', '\n', '。', '；', '，', ' ', ''],
   })
 
   let chunks = await splitter.createDocuments(
     [rawText],
-    [{ docId, title: title || fileName, category, fileName, uploadedAt: new Date().toISOString() }]
+    [
+      {
+        docId,
+        userId,
+        title: title || fileName,
+        category,
+        fileName,
+        uploadedAt: new Date().toISOString(),
+      },
+    ]
   )
 
   if (chunks.length > MAX_CHUNKS) {
@@ -225,6 +235,7 @@ export async function ingestDocument({ filePath, fileName, title, category = '�
   // 4. 注册文档元数据
   const docMeta = {
     id:         docId,
+    userId,
     title:      title || fileName,
     fileName,
     category,
@@ -243,8 +254,8 @@ export async function ingestDocument({ filePath, fileName, title, category = '�
 }
 
 // ── 删除文档 ──────────────────────────────────────────────────
-export async function deleteDocument(docId) {
-  const doc = docRegistry.get(docId)
+export async function deleteDocument(docId, userId) {
+  const doc = getDoc(docId, userId)
   if (!doc) throw new Error('文档不存在')
 
   if (vectorStore) {

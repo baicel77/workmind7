@@ -1,0 +1,33 @@
+# server/docker-compose.dev.yml
+# ─────────────────────────────────────────────────────────────
+# 本地开发依赖：只起数据库，应用仍在宿主机跑（node --watch）。
+#
+# 为什么用 pgvector 镜像而不是官方 postgres 镜像？
+# 因为冲刺 3 的 RAG 检索要用 pgvector（向量类型 + 相似度索引算子），
+# 现在就用这个镜像，到时候只需要 CREATE EXTENSION vector，不用换库。
+#
+# 为什么端口映射 5433 而不是 5432？
+# 你本机装过 PostgreSQL 18，万一以后启动了本机实例，5432 会冲突。
+# 用 5433 把「容器里的库」和「本机的库」彻底分开，排查问题时不会搞混。
+# ─────────────────────────────────────────────────────────────
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    container_name: workmind-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: workmind
+      POSTGRES_PASSWORD: workmind
+      POSTGRES_DB: workmind
+    ports:
+      - "5433:5432"
+    volumes:
+      - workmind-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U workmind -d workmind"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+
+volumes:
+  workmind-db-data:

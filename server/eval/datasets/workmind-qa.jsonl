@@ -1,0 +1,30 @@
+{"id":"q01","type":"fact","question":"报销单笔超过多少钱需要附发票扫描件？","answer":"3000 元","source":"expense.md"}
+{"id":"q02","type":"fact","question":"费用发生后多少天内必须提交报销申请？","answer":"30 个自然日","source":"expense.md"}
+{"id":"q03","type":"fact","question":"财务收到完整材料后几个工作日内完成审核？","answer":"3 个工作日","source":"expense.md"}
+{"id":"q04","type":"fact","question":"日常加班餐每人每餐的标准是多少？","answer":"50 元","source":"expense.md"}
+{"id":"q05","type":"fact","question":"年假最多不超过多少天？","answer":"15 天","source":"leave.md"}
+{"id":"q06","type":"fact","question":"婚假有多少个工作日？","answer":"3 个工作日","source":"leave.md"}
+{"id":"q07","type":"fact","question":"一线城市酒店住宿每晚不超过多少元？","answer":"800 元","source":"travel.md"}
+{"id":"q08","type":"fact","question":"一线城市的出差补贴每天多少钱？","answer":"150 元","source":"travel.md"}
+{"id":"q09","type":"fact","question":"系统密码多少天需要更换一次？","answer":"90 天","source":"security.md"}
+{"id":"q10","type":"fact","question":"知识库单个文件大小上限是多少？","answer":"10MB","source":"product.md"}
+{"id":"q11","type":"paraphrase","question":"我去北京出差，住宿一晚上公司最多能给报多少钱？","answer":"800 元","source":"travel.md"}
+{"id":"q12","type":"paraphrase","question":"材料交齐之后，财务最晚几天内必须给结果？","answer":"3 个工作日","source":"expense.md"}
+{"id":"q13","type":"paraphrase","question":"我已经入职满两年了，今年能休多少天带薪年假？","answer":"6 天（满 1 年 5 天，每满 1 年加 1 天）","source":"leave.md"}
+{"id":"q14","type":"paraphrase","question":"坐飞机出差对舱位有什么要求？","answer":"经济舱，提前 7 天预订；飞行超 6 小时国际航线可申请公务舱","source":"travel.md"}
+{"id":"q15","type":"paraphrase","question":"在家里办公时，能不能直接用咖啡店的无线网连公司内网？","answer":"不能，必须连接公司 VPN，禁止用公共 Wi-Fi 直连内网","source":"security.md"}
+{"id":"q16","type":"paraphrase","question":"机密资料要发给外部合作方，需要走什么手续？","answer":"需数据所有者审批并登记接收方、用途和有效期","source":"security.md"}
+{"id":"q17","type":"paraphrase","question":"发现数据泄露后最晚多久要上报？","answer":"1 小时内上报安全团队","source":"security.md"}
+{"id":"q18","type":"paraphrase","question":"这个助手一次提问最多能输入多少字？","answer":"4000 字符","source":"product.md"}
+{"id":"q19","type":"paraphrase","question":"这个智能办公系统一共提供哪几块能力？","answer":"智能对话、知识库问答、任务 Agent、内容工作流、ERP 报销请假","source":"product.md"}
+{"id":"q20","type":"paraphrase","question":"想请假的话，要提前几天在系统里操作？","answer":"提前 2 个工作日","source":"leave.md"}
+{"id":"q21","type":"unanswerable","question":"公司食堂几点开饭？","answer":null,"source":null}
+{"id":"q22","type":"unanswerable","question":"股票期权怎么行权？","answer":null,"source":null}
+{"id":"q23","type":"unanswerable","question":"员工年度体检安排在哪家医院？","answer":null,"source":null}
+{"id":"q24","type":"unanswerable","question":"公司班车的路线和发车时间是什么？","answer":null,"source":null}
+{"id":"q25","type":"unanswerable","question":"公积金的缴纳比例是多少？","answer":null,"source":null}
+{"id":"q26","type":"unanswerable","question":"年终奖一般什么时候发？","answer":null,"source":null}
+{"id":"q27","type":"unanswerable","question":"办公电脑可以自己买然后报销吗？","answer":null,"source":null}
+{"id":"q28","type":"unanswerable","question":"公司有健身房吗？","answer":null,"source":null}
+{"id":"q29","type":"unanswerable","question":"出差可以带家属一起去吗？","answer":null,"source":null}
+{"id":"q30","type":"unanswerable","question":"员工内推成功后的奖金是多少？","answer":null,"source":null}

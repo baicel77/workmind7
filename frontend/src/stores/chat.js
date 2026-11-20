@@ -1,5 +1,6 @@
 // frontend/src/stores/chat.js
 // 对话模块全局状态：会话列表、当前会话消息、角色、用户画像
+// 数据来源：服务端（身份来自 token，前端不再传 userId）
 import { defineStore } from 'pinia'
 import { ref, computed, reactive } from 'vue'
 import { fetchStream } from '@/utils/http.js'
@@ -12,7 +13,8 @@ export const useChatStore = defineStore('chat', () => {
   const monitorStore = useMonitorStore()
 
   // ── 会话列表 ──────────────────────────────────────────────────
-  // 每个会话：{ id, title, messages: [], createdAt }
+  // 每个会话：{ id, serverId, title, messages: [], loaded, createdAt }
+  // serverId 为 null 表示「还没发过消息的本地新会话」，首条消息后由服务端绑定
   const sessions    = ref([])
   const currentId   = ref(null)
 
@@ -24,42 +26,95 @@ export const useChatStore = defineStore('chat', () => {
     currentSession.value?.messages || []
   )
 
-  // ── 初始化：创建第一个会话 ────────────────────────────────────
-  function init() {
-    if (sessions.value.length === 0) {
-      newSession()
+  // ── 初始化：从服务端拉会话列表 ────────────────────────────────
+  async function init() {
+    if (sessions.value.length) return
+    try {
+      await loadConversations()
+    } catch {
+      // 拉取失败（拦截器已提示）：先给一个本地空会话，至少能输入
+      if (!sessions.value.length) newSession()
     }
   }
 
+  async function loadConversations() {
+    const data = await http.get('/chat/conversations')
+
+    sessions.value = (data.conversations || []).map((c) => ({
+      id: c.id,
+      serverId: c.id,
+      title: c.title,
+      messages: [],
+      loaded: false,
+      createdAt: c.createdAt,
+    }))
+
+    if (!sessions.value.length) newSession()
+
+    currentId.value = sessions.value[0]?.id || null
+    await loadMessages(currentSession.value)
+  }
+
   function newSession() {
-    const id = `session_${Date.now()}`
+    const id = `local_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
     sessions.value.unshift({
       id,
+      serverId: null,      // 第一次发消息后由服务端填入
       title: '新对话',
       messages: [],
+      loaded: true,
       createdAt: new Date().toISOString(),
     })
     currentId.value = id
     return id
   }
 
-  function switchSession(id) {
+  async function switchSession(id) {
     currentId.value = id
+    try {
+      await loadMessages(currentSession.value)
+    } catch {
+      // 拦截器已提示；保留未加载状态，下次可重试
+    }
   }
 
-  function deleteSession(id) {
+  async function loadMessages(session) {
+    if (!session?.serverId || session.loaded) return
+
+    const data = await http.get(`/chat/conversations/${session.serverId}/messages`)
+
+    session.messages = (data.messages || []).map((m) => ({
+      id: `m_${m.id}`,
+      role: m.role,
+      content: m.content,
+      time: m.createdAt,
+      streaming: false,
+    }))
+    session.loaded = true
+  }
+
+  async function deleteSession(id) {
+    const session = sessions.value.find(s => s.id === id)
+    if (!session) return
+
+    // 先删服务端（失败也继续清本地，避免界面卡死）
+    if (session.serverId) {
+      await http.delete(`/chat/conversations/${session.serverId}`).catch(() => {})
+    }
+
     const idx = sessions.value.findIndex(s => s.id === id)
-    if (idx === -1) return
-    sessions.value.splice(idx, 1)
+    if (idx !== -1) sessions.value.splice(idx, 1)
 
     // 如果删的是当前会话，切到第一个
     if (currentId.value === id) {
       currentId.value = sessions.value[0]?.id || null
       if (!currentId.value) newSession()
+      else {
+        try {
+          await loadMessages(currentSession.value)
+        } catch {}
+      }
     }
-
-    // 同步删除服务端会话历史
-    http.delete(`/chat/sessions/${id}`).catch(() => {})
   }
 
   // 根据第一条消息自动生成会话标题
@@ -82,13 +137,12 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   // ── 用户画像 ──────────────────────────────────────────────────
+  // 身份来自 token，不再需要 userId
   const profile = ref({})
-  const userId  = ref('user-demo')
 
   async function loadProfile() {
     try {
-      const data = await http.get(`/chat/profile/${userId.value}`)
-      profile.value = data
+      profile.value = await http.get('/chat/profile')
     } catch {}
   }
 
@@ -100,6 +154,8 @@ export const useChatStore = defineStore('chat', () => {
     if (!currentId.value) newSession()
 
     const session = currentSession.value
+    if (!session) return
+
     loading.value = true
 
     // 添加用户消息
@@ -114,7 +170,6 @@ export const useChatStore = defineStore('chat', () => {
 
     // 添加 AI 消息占位（流式填充）
     // 必须用 reactive() 包裹，使本地引用也是响应式代理
-    // 否则 push 后 Vue 给数组元素套的 Proxy 与本地变量是两个对象，onToken 里的赋值不触发更新
     const aiMsg = reactive({
       id:         `msg_${Date.now() + 1}`,
       role:       'assistant',
@@ -128,10 +183,9 @@ export const useChatStore = defineStore('chat', () => {
     await fetchStream(
       '/api/chat/stream',
       {
-        message:   text,
-        sessionId: currentId.value,
-        role:      selectedRole.value,
-        userId:    userId.value,
+        message:        text,
+        conversationId: session.serverId || undefined,
+        role:           selectedRole.value,
       },
       {
         onToken: (token) => {
@@ -139,8 +193,18 @@ export const useChatStore = defineStore('chat', () => {
         },
         onEvent: (event, data) => {
           if (event === 'cache_hit') aiMsg.fromCache = true
-          if (event === 'start')     aiMsg.streaming = true
-          // 后端画像提取完成后精准刷新（替代 onDone 里的 setTimeout 方案）
+
+          if (event === 'start') {
+            aiMsg.streaming = true
+            // 首条消息：服务端创建了会话，把本地会话绑定到 serverId
+            if (data.conversationId && !session.serverId) {
+              session.serverId = data.conversationId
+              session.id = data.conversationId
+              currentId.value = data.conversationId
+            }
+          }
+
+          // 后端画像提取完成后精准刷新
           if (event === 'profile_updated') loadProfile()
         },
         onDone: (data) => {
@@ -190,13 +254,21 @@ export const useChatStore = defineStore('chat', () => {
     appStore.toast.success('已复制到剪贴板')
   }
 
+  // 退出登录时清空内存状态（切换账号不串数据）
+  function reset() {
+    sessions.value = []
+    currentId.value = null
+    profile.value = {}
+    selectedRole.value = 'default'
+  }
+
   return {
     sessions, currentId, currentSession, messages,
     selectedRole, roles,
-    profile, userId,
+    profile,
     loading,
     init, newSession, switchSession, deleteSession,
     loadRoles, loadProfile,
-    sendMessage, regenerate, copyMessage,
+    sendMessage, regenerate, copyMessage, reset,
   }
 })

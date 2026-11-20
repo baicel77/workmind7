@@ -3,16 +3,32 @@
 import axios from 'axios'
 import { useAppStore } from '@/stores/app.js'
 
+// token 的存储 key：user store 和拦截器共用
+export const TOKEN_KEY = 'workmind_token'
+
+// API 基地址：
+// - 开发：默认 '/api'，走 vite proxy 转发到 :3000
+// - 生产：Vercel 配 VITE_API_BASE_URL=https://xxx.onrender.com/api
+export const API_BASE = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '')
+
+// 把 '/api/chat' 这种相对路径拼到 API_BASE 上
+function resolveUrl(url) {
+  if (/^https?:\/\//.test(url)) return url
+  if (API_BASE === '/api') return url
+  return url.replace(/^\/api/, API_BASE)
+}
+
 // 创建 axios 实例
 const http = axios.create({
-  baseURL: '/api',           // 配合 vite proxy，开发时自动转发到 :3000
+  baseURL: API_BASE,
   timeout: 30000,            // 普通请求 30s 超时
 })
 
 // ── 请求拦截器 ─────────────────────────────────────────────────
 http.interceptors.request.use(
   (config) => {
-    // 可以在这里加 token：config.headers.Authorization = `Bearer ${token}`
+    const token = localStorage.getItem(TOKEN_KEY)
+    if (token) config.headers.Authorization = `Bearer ${token}`
     return config
   },
   (error) => Promise.reject(error)
@@ -28,9 +44,19 @@ http.interceptors.response.use(
       appStore.toast.error('请求超时，请稍后重试')
     } else if (error.response) {
       const status = error.response.status
-      const msg = error.response.data?.error || '请求失败'
+      // 后端错误格式：{ error: { code, message, retryable, requestId } }
+      const msg = error.response.data?.error?.message || '请求失败'
 
-      if (status === 429) {
+      if (status === 401) {
+        // token 失效：清掉，回登录页（登录接口本身的 401 只提示，不跳转）
+        localStorage.removeItem(TOKEN_KEY)
+        if (location.pathname === '/login') {
+          appStore.toast.error(msg)
+        } else {
+          appStore.toast.error('登录已过期，请重新登录')
+          location.assign('/login')
+        }
+      } else if (status === 429) {
         appStore.toast.warning('请求太频繁，请稍后再试')
       } else if (status >= 500) {
         appStore.toast.error('服务器异常，请稍后重试')
@@ -53,15 +79,19 @@ http.interceptors.response.use(
 // onError：出错时的回调
 export async function fetchStream(url, body, { onToken, onEvent, onDone, onError } = {}) {
   try {
-    const response = await fetch(url, {
+    const token = localStorage.getItem(TOKEN_KEY)
+    const response = await fetch(resolveUrl(url), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
       body: JSON.stringify(body),
     })
 
     if (!response.ok) {
       const data = await response.json().catch(() => ({}))
-      throw new Error(data.error || `HTTP ${response.status}`)
+      throw new Error(data.error?.message || data.message || `HTTP ${response.status}`)
     }
 
     const reader  = response.body.getReader()

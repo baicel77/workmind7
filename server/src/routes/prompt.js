@@ -5,7 +5,8 @@ import { createChatModel } from '../services/model.js'
 import {
   listTemplates, getTemplate, saveTemplate, deleteTemplate, scoreAbTest,
 } from '../services/prompt/promptService.js'
-import { rateLimiter } from '../middleware/index.js'
+import { llmRateLimiter } from '../middleware/index.js'
+import { idempotency } from '../middleware/idempotency.js'
 import { sendSseError } from '../utils/errors.js'
 import { logger } from '../utils/logger.js'
 import { recordApiCall } from './monitor.js'
@@ -14,7 +15,7 @@ export const promptRouter = express.Router()
 
 // ── POST /api/prompt/test/stream ───────────────────────────────
 // 单次 Prompt 测试（流式），支持自定义 temperature 和 maxTokens
-promptRouter.post('/test/stream', rateLimiter, async (req, res) => {
+promptRouter.post('/test/stream', llmRateLimiter, async (req, res) => {
   const {
     systemPrompt = '',
     userMessage,
@@ -95,7 +96,7 @@ promptRouter.post('/test/stream', rateLimiter, async (req, res) => {
 
 // ── POST /api/prompt/ab-test ───────────────────────────────────
 // A/B 测试：两个 Prompt 同时跑，AI 自动评分对比（非流式）
-promptRouter.post('/ab-test', rateLimiter, async (req, res) => {
+promptRouter.post('/ab-test', llmRateLimiter, async (req, res) => {
   const {
     question,
     systemPromptA,
@@ -174,7 +175,7 @@ promptRouter.get('/templates/:id', (req, res) => {
   res.json(t)
 })
 
-promptRouter.post('/templates', (req, res) => {
+promptRouter.post('/templates', idempotency(), (req, res) => {
   const { name, systemPrompt, description, tags } = req.body
   if (!name?.trim() || !systemPrompt?.trim()) {
     return res.status(400).json({ error: { message: '模板名称和内容不能为空' } })

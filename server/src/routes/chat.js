@@ -1,17 +1,43 @@
 // server/src/routes/chat.js
-// 对话路由：流式对话 + 缓存 + 会话管理 + 画像
+// ─────────────────────────────────────────────────────────────
+// 对话路由：会话 CRUD + 流式对话（落库版）。
+//
+// 相比改造前，身份和数据的来源全变了：
+// - 身份：req.user.id（来自 JWT），不再信任 req.body.userId
+// - 历史：Postgres，不再用内存 Map
+// - 归属：所有查询都带 user_id
+//
+// 一个重要的取舍：**精确缓存被移除了**。
+// 原因见下面 stream 里的注释 —— 多轮对话里按 message 命中的缓存会返回错误答案。
+// ─────────────────────────────────────────────────────────────
 import express from 'express'
+import { z } from 'zod'
 import { HumanMessage, AIMessage, SystemMessage } from '@langchain/core/messages'
-import { chatModel } from '../services/model.js'
-import { cache } from '../services/cache.js'
+import { streamChat } from '../services/llm.js'
+import { trackAbort } from '../utils/abort.js'
+import { summarizeTrace } from '../utils/trace.js'
+import { sleep } from '../utils/async.js'
+import { recordSpan } from '../utils/trace.js'
 import {
-  getHistory, trimHistory, clearHistory,
-  getProfile, profileToContext, extractAndUpdateProfile,
-  listSessions,
+  trimHistory,
+  getProfile,
+  profileToContext,
+  extractAndUpdateProfile,
 } from '../services/chat/memory.js'
-import { validateChat, rateLimiter, securityCheck } from '../middleware/index.js'
-import { sendSseError } from '../utils/errors.js'
+import { llmRateLimiter, securityCheck } from '../middleware/index.js'
+import { validate } from '../utils/validate.js'
+import { idempotency } from '../middleware/idempotency.js'
+import { AppError, asyncHandler, sendSseError } from '../utils/errors.js'
 import { logger } from '../utils/logger.js'
+import { withTransaction } from '../db/pool.js'
+import {
+  createConversation,
+  listConversations,
+  findConversationById,
+  touchConversation,
+  deleteConversation,
+} from '../db/repositories/conversations.js'
+import { appendMessage, listRecentMessages } from '../db/repositories/messages.js'
 import { recordApiCall } from './monitor.js'
 
 export const chatRouter = express.Router()
@@ -19,32 +45,74 @@ export const chatRouter = express.Router()
 // 内置角色预设
 const ROLES = {
   default: '你是 WorkMind AI，一个智能办公助手，回答简洁专业。',
-  tech:    '你是资深技术顾问，精通 Vue3、React、Node.js 等前端技术栈。回答要有代码示例，说明清楚原理。',
-  hr:      '你是 HR 助理，熟悉劳动法规、公司政策、绩效管理、招聘流程。回答要有温度，兼顾政策合规和员工关怀。',
-  legal:   '你是法务助理，熟悉合同法、知识产权、劳动合同。回答要严谨，必要时建议咨询专业律师。',
+  tech: '你是资深技术顾问，精通 Vue3、React、Node.js 等前端技术栈。回答要有代码示例，说明清楚原理。',
+  hr: '你是 HR 助理，熟悉劳动法规、公司政策、绩效管理、招聘流程。回答要有温度，兼顾政策合规和员工关怀。',
+  legal: '你是法务助理，熟悉合同法、知识产权、劳动合同。回答要严谨，必要时建议咨询专业律师。',
 }
 
-// ── POST /api/chat/stream ──────────────────────────────────────
-// 核心接口：流式对话，集成缓存、会话历史、用户画像
-chatRouter.post('/stream',
-  rateLimiter,
-  validateChat,
+const StreamSchema = z.object({
+  message: z.string().min(1, '消息不能为空').max(4000, '消息过长'),
+  conversationId: z.string().uuid('会话 id 格式不正确').optional(),
+  role: z.string().max(32).optional(),
+})
+
+const CreateConversationSchema = z.object({
+  title: z.string().trim().max(60).optional(),
+})
+
+function makeTitle(message) {
+  const title = message.replace(/\s+/g, ' ').trim()
+  return title.length > 20 ? `${title.slice(0, 20)}…` : title || '新对话'
+}
+
+function toLangChainMessage(row) {
+  if (row.role === 'user') return new HumanMessage(row.content)
+  if (row.role === 'system') return new SystemMessage(row.content)
+  return new AIMessage(row.content)
+}
+
+// ── POST /api/chat/stream ─────────────────────────────────────
+chatRouter.post(
+  '/stream',
+  llmRateLimiter,
+  validate(StreamSchema),
   securityCheck,
-  async (req, res) => {
-    const {
-      message,
-      sessionId = 'default',
-      role = 'default',
-      userId = 'anonymous',
-    } = req.body
+  asyncHandler(async (req, res) => {
+    const { message, conversationId, role = 'default' } = req.body
+    const userId = req.user.id
+    const startedAt = Date.now()
 
-    console.log('userId', userId)
+    // ── 1. 先确定会话（在写 SSE header 之前，失败可以正常返回 JSON 错误）──
+    let conversation
 
-    // 设置 SSE 响应头
+    if (conversationId) {
+      conversation = await findConversationById({ id: conversationId, userId })
+      if (!conversation) {
+        // 别人的会话 / 不存在的会话，都返回 404：
+        // 如果用 403，等于告诉攻击者「这个 id 确实存在」
+        throw new AppError('NOT_FOUND', { message: '会话不存在', expose: true })
+      }
+      await appendMessage({ conversationId: conversation.id, role: 'user', content: message })
+    } else {
+      // 新建会话 + 写入第一条消息，必须在同一个事务里：
+      // 否则可能出现「会话建了但消息没写进去」的空会话
+      conversation = await withTransaction(async (client) => {
+        const created = await createConversation(
+          { userId, title: makeTitle(message) },
+          client
+        )
+        await appendMessage(
+          { conversationId: created.id, role: 'user', content: message },
+          client
+        )
+        return created
+      })
+    }
+
+    // ── 2. 从这里开始是 SSE，错误只能往流里写 ──
     res.setHeader('Content-Type', 'text/event-stream')
     res.setHeader('Cache-Control', 'no-cache')
     res.setHeader('Connection', 'keep-alive')
-    // 开发环境关闭 nginx 缓冲（如果有的话）
     res.setHeader('X-Accel-Buffering', 'no')
 
     const send = (event, data) => {
@@ -53,139 +121,191 @@ chatRouter.post('/stream',
       }
     }
 
+    // 客户端断开（关页面/断网）时，取消在途的模型调用。
+    // 不取消的话，模型会继续生成、继续计费，而结果没人要。
+    const controller = new AbortController()
+    const untrack = trackAbort(controller)
+    const onClientClose = () => {
+      if (!res.writableFinished) controller.abort(new Error('客户端已断开'))
+    }
+    res.once('close', onClientClose)
+
     try {
-      // 1. 拼接 system prompt：角色 + 用户画像
+      send('start', { conversationId: conversation.id })
+
+      // ── 3. 取上下文（已包含刚写入的这条用户消息）──
+      const rows = await listRecentMessages({
+        conversationId: conversation.id,
+        userId,
+        limit: 40,
+      })
+      const trimmed = trimHistory(rows.map(toLangChainMessage), 2000)
+
       const baseSystem = ROLES[role] || ROLES.default
-      const profile = getProfile(userId)
-      const profileCtx = profileToContext(profile)
+      const profileCtx = profileToContext(getProfile(userId))
       const systemPrompt = baseSystem + profileCtx
 
-      // 2. 精确缓存检查
-      const cached = cache.get(systemPrompt, message)
-      if (cached) {
-        logger.info('cache hit', { sessionId, msg: message.slice(0, 30) })
-        send('cache_hit', {})
-        // 模拟流式输出缓存内容（让前端体验一致）
-        const words = cached.content.split('')
-        for (let i = 0; i < words.length; i += 3) {
-          send('token', { token: words.slice(i, i + 3).join('') })
-          await new Promise(r => setTimeout(r, 6))
-        }
-        send('done', { fromCache: true })
-        // 记录缓存命中（无 token 消耗）
-        recordApiCall({ feature: 'chat', fromCache: true })
-        return res.end()
-      }
+      // 关于缓存：原来用「system + 当前 message」做 key，这在多轮对话里是错的。
+      // 同一个问题在不同上下文下的正确回答不同，命中了缓存就会答非所问。
+      // 要做缓存应该做「语义缓存」（问题向量相似才命中），那是冲刺 6 的事。
+      // 这里选择不做，而不是做一个错的。
 
-      // 3. 获取当前会话历史
-      const startMs = Date.now()
-      const history = getHistory(sessionId)
-      const trimmed = trimHistory(history, 2000)
-
-      // 4. 构造消息列表
-      const messages = [
-        new SystemMessage(systemPrompt),
-        ...trimmed,
-        new HumanMessage(message),
-      ]
-
-      send('start', { sessionId })
-
-      // 5. 流式调用模型
       let fullReply = ''
-      let inputTokens = 0, outputTokens = 0
+      let inputTokens = 0
+      let outputTokens = 0
 
-      const stream = await chatModel.stream(messages)
+      const stream = streamChat({
+        messages: [new SystemMessage(systemPrompt), ...trimmed],
+        signal: controller.signal,
+      })
 
       for await (const chunk of stream) {
         if (chunk.content) {
           fullReply += chunk.content
           send('token', { token: chunk.content })
         }
-        // DeepSeek 在最后一个 chunk 里返回 usage
         if (chunk.usage_metadata) {
-          inputTokens  = chunk.usage_metadata.input_tokens  || 0
+          inputTokens = chunk.usage_metadata.input_tokens || 0
           outputTokens = chunk.usage_metadata.output_tokens || 0
         }
       }
 
-      // 6. 更新会话历史
-      history.push(new HumanMessage(message))
-      history.push(new AIMessage(fullReply))
-      // 超过 20 条时删掉最老的 2 条（保持最近 10 轮）
-      if (history.length > 20) history.splice(0, 2)
-
-      // 7. 写入缓存
-      cache.set(systemPrompt, message, {
-        content: fullReply,
-        tokens: inputTokens + outputTokens,
+      // ── 4. 助手回复落库 + 更新会话活跃时间（同一事务）──
+      // 注意：绝不能把 LLM 调用包在事务里 —— 一个 30 秒的请求会占着连接，
+      // 连接池很快就被打满。事务只包 DB 写。
+      await withTransaction(async (client) => {
+        await appendMessage(
+          {
+            conversationId: conversation.id,
+            role: 'assistant',
+            content: fullReply,
+            inputTokens,
+            outputTokens,
+          },
+          client
+        )
+        await touchConversation({ id: conversation.id, userId }, client)
       })
 
-      // 8. 异步更新用户画像：等提取完成后再推事件，让前端精准刷新
-      // 必须 await，否则 finally 里的 res.end() 会关闭连接，
-      // 后续 send('profile_updated') 写入已断开的 SSE，事件静默丢失
-      try {
-        await extractAndUpdateProfile(userId, message, fullReply)
-        if (!res.writableEnded) send('profile_updated', {})
-      } catch (e) {
-        logger.warn('profile extract failed', { userId, error: e.message })
+      // ── 5. 更新用户画像（增强功能，最多等 1.5s）──
+      // 画像提取走结构化输出，模型/网络抖动时可能卡很久。
+      // 它不该阻塞用户看到回答，所以给一个硬上限：超过就先返回。
+      const profileStartedAt = performance.now()
+      const profileTask = extractAndUpdateProfile(userId, message, fullReply).catch((e) => {
+        logger.warn('profile.extract_failed', { userId, error: e.message })
+      })
+      const profileFinished = await Promise.race([
+        profileTask.then(() => true),
+        sleep(1500).then(() => false),
+      ])
+      recordSpan('profile', performance.now() - profileStartedAt, {
+        timedOut: !profileFinished,
+      })
+      if (!profileFinished) {
+        logger.warn('profile.timeout', { userId, waitedMs: 1500 })
       }
+      if (!res.writableEnded) send('profile_updated', {})
 
-      const latencyMs = Date.now() - startMs
-      send('done', { fromCache: false, inputTokens, outputTokens })
-      logger.info('chat done', {
-        sessionId,
+      send('done', {
+        conversationId: conversation.id,
+        fromCache: false,
         inputTokens,
         outputTokens,
-        replyLen: fullReply.length,
+        // 前端/调试可以直接看到这次请求的时间花在哪
+        timings: summarizeTrace(),
       })
-      // 记录 API 调用（用于监控）
+
       recordApiCall({
         feature: 'chat',
         inputTokens,
         outputTokens,
-        latencyMs,
+        latencyMs: Date.now() - startedAt,
         fromCache: false,
       })
     } catch (err) {
-      logger.error('chat error', { error: err.message, traceId: req.traceId })
+      logger.error('chat.stream_error', { err })
       sendSseError(res, err)
     } finally {
+      res.off('close', onClientClose)
+      untrack()
       if (!res.writableEnded) res.end()
     }
-  }
+  })
 )
 
-// ── GET /api/chat/sessions ─────────────────────────────────────
-// 获取所有会话列表
-chatRouter.get('/sessions', (req, res) => {
-  res.json({ sessions: listSessions() })
+// ── GET /api/chat/conversations ──────────────────────────────
+chatRouter.get(
+  '/conversations',
+  asyncHandler(async (req, res) => {
+    const conversations = await listConversations(req.user.id)
+    res.json({ conversations })
+  })
+)
+
+// ── POST /api/chat/conversations ─────────────────────────────
+chatRouter.post(
+  '/conversations',
+  validate(CreateConversationSchema),
+  idempotency(),
+  asyncHandler(async (req, res) => {
+    const conversation = await createConversation({
+      userId: req.user.id,
+      title: req.body.title || '新对话',
+    })
+    res.status(201).json({ conversation })
+  })
+)
+
+// ── GET /api/chat/conversations/:id/messages ─────────────────
+chatRouter.get(
+  '/conversations/:id/messages',
+  asyncHandler(async (req, res) => {
+    const conversation = await findConversationById({
+      id: req.params.id,
+      userId: req.user.id,
+    })
+    if (!conversation) {
+      throw new AppError('NOT_FOUND', { message: '会话不存在', expose: true })
+    }
+
+    const messages = await listRecentMessages({
+      conversationId: conversation.id,
+      userId: req.user.id,
+      limit: 200,
+    })
+    res.json({ conversation, messages })
+  })
+)
+
+// ── DELETE /api/chat/conversations/:id ───────────────────────
+chatRouter.delete(
+  '/conversations/:id',
+  asyncHandler(async (req, res) => {
+    const removed = await deleteConversation({
+      id: req.params.id,
+      userId: req.user.id,
+    })
+    if (!removed) {
+      throw new AppError('NOT_FOUND', { message: '会话不存在', expose: true })
+    }
+    res.json({ success: true })
+  })
+)
+
+// ── GET /api/chat/profile ────────────────────────────────────
+// 只返回当前登录用户的画像，不再接受路径参数（那是越权入口）
+chatRouter.get('/profile', (req, res) => {
+  res.json(getProfile(req.user.id))
 })
 
-// ── DELETE /api/chat/sessions/:id ─────────────────────────────
-// 清空某个会话的历史
-chatRouter.delete('/sessions/:id', (req, res) => {
-  clearHistory(req.params.id)
-  res.json({ success: true })
-})
-
-// ── GET /api/chat/profile/:userId ─────────────────────────────
-// 获取用户画像（前端展示用）
-// 关掉 HTTP 缓存：画像是实时变动数据，axios 拿到 304 后会用上次的 response.data，
-// 导致 UI 永远显示旧值。Cache-Control: no-store 是最严格的指令，浏览器/axios 都不会缓存
-chatRouter.get('/profile/:userId', (req, res) => {
-  res.json(getProfile(req.params.userId))
-})
-
-// ── GET /api/chat/roles ────────────────────────────────────────
-// 获取可用角色列表
+// ── GET /api/chat/roles ──────────────────────────────────────
 chatRouter.get('/roles', (req, res) => {
   res.json({
     roles: [
-      { id: 'default', label: '通用助手',  icon: '🤖', desc: '日常问答、通用任务' },
-      { id: 'tech',    label: '技术顾问',  icon: '💻', desc: '代码、架构、技术方案' },
-      { id: 'hr',      label: 'HR 助理',   icon: '📋', desc: '人事政策、绩效、招聘' },
-      { id: 'legal',   label: '法务助理',  icon: '⚖️',  desc: '合同、合规、法律问题' },
+      { id: 'default', label: '通用助手', icon: '🤖', desc: '日常问答、通用任务' },
+      { id: 'tech', label: '技术顾问', icon: '💻', desc: '代码、架构、技术方案' },
+      { id: 'hr', label: 'HR 助理', icon: '📋', desc: '人事政策、绩效、招聘' },
+      { id: 'legal', label: '法务助理', icon: '⚖️', desc: '合同、合规、法律问题' },
     ],
   })
 })

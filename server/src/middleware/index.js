@@ -1,83 +1,220 @@
 // server/src/middleware/index.js
-// 通用中间件：请求日志、限流、输入校验、安全检查
-import { randomUUID } from 'crypto'
-import { z } from 'zod'
+// ─────────────────────────────────────────────────────────────
+// 通用中间件：请求上下文、访问日志、分级限流、安全检查。
+//
+// 中间件的执行顺序 = 洋葱模型：越早 use 的越外层。
+// 我们把「请求上下文」放在最外层，这样后面任何地方出错，
+// 日志里都能带出 requestId。
+// ─────────────────────────────────────────────────────────────
+import { randomUUID } from 'node:crypto'
+import { runWithContext } from '../utils/context.js'
+import { logger } from '../utils/logger.js'
+import { AppError } from '../utils/errors.js'
+import { createTrace, summarizeTrace } from '../utils/trace.js'
 
-// ── 请求日志 + traceId ─────────────────────────────────────────
-export function requestLogger(req, res, next) {
-  const traceId = req.headers['x-trace-id'] || randomUUID()
-  req.traceId = traceId
-  res.setHeader('X-Trace-Id', traceId)
+// ── 在途请求计数 ──────────────────────────────────────────────
+// 优雅退出时要知道「还有多少请求没处理完」。
+let inFlight = 0
+const drainWaiters = new Set()
 
-  const start = Date.now()
-  res.on('finish', () => {
-    const level = res.statusCode >= 500 ? 'ERROR' : res.statusCode >= 400 ? 'WARN' : 'INFO'
-    console.log(`[${level}] ${req.method} ${req.path} ${res.statusCode} ${Date.now() - start}ms [${traceId.slice(0, 8)}]`)
-  })
-  next()
+export function getInFlight() {
+  return inFlight
 }
 
-// ── 简单令牌桶限流 ─────────────────────────────────────────────
-class TokenBucket {
-  constructor(capacity = 30, refillRate = 10) {
-    this.capacity   = capacity
-    this.refillRate = refillRate  // 每秒补充
-    this.tokens     = capacity
-    this.lastRefill = Date.now()
+/** 返回一个 Promise：等到在途请求归零时 resolve */
+export function onDrained() {
+  if (inFlight === 0) return Promise.resolve()
+  return new Promise((resolve) => drainWaiters.add(resolve))
+}
+
+function settleRequest() {
+  inFlight = Math.max(0, inFlight - 1)
+  if (inFlight === 0) {
+    for (const resolve of drainWaiters) resolve()
+    drainWaiters.clear()
+  }
+}
+
+// ── 请求上下文 + 访问日志 ─────────────────────────────────────
+export function requestContext(req, res, next) {
+  // 允许上游网关传 x-request-id 下来，实现跨服务链路串联
+  const requestId = String(req.get('x-request-id') || randomUUID())
+  const startedAt = process.hrtime.bigint()
+  const trace = createTrace()
+
+  req.requestId = requestId
+  res.setHeader('X-Request-Id', requestId)
+  inFlight += 1
+
+  let settled = false
+  const settle = () => {
+    if (settled) return
+    settled = true
+
+    const durationMs = Number(process.hrtime.bigint() - startedAt) / 1e6
+    const level = res.statusCode >= 500 ? 'error' : res.statusCode >= 400 ? 'warn' : 'info'
+
+    logger[level]('http.request', {
+      method: req.method,
+      path: req.originalUrl,
+      status: res.statusCode,
+      durationMs: Math.round(durationMs * 10) / 10,
+      // 客户端提前断开（比如用户关页面）也要记账，否则 inFlight 永远不减
+      aborted: !res.writableFinished,
+    })
+
+    // 分段耗时：慢请求用 info，快请求用 debug（避免健康检查刷屏）
+    const summary = summarizeTrace(trace)
+    if (summary) {
+      const traceLevel = durationMs >= 200 ? 'info' : 'debug'
+      logger[traceLevel]('trace.summary', summary)
+    }
+
+    settleRequest()
   }
 
-  consume() {
-    const elapsed = (Date.now() - this.lastRefill) / 1000
-    this.tokens = Math.min(this.capacity, this.tokens + elapsed * this.refillRate)
-    this.lastRefill = Date.now()
-    if (this.tokens >= 1) { this.tokens--; return true }
+  res.once('finish', settle) // 响应正常写完
+  res.once('close', settle)  // 连接关闭（含客户端中断）
+
+  // 把上下文挂到当前异步调用链上，后面的 logger / service 都能读到
+  runWithContext({ requestId, startedAt, trace }, () => next())
+}
+
+// ── 分级限流（按用户/IP 分桶）────────────────────────────────
+// 改造前是「全进程一个桶」：一个人刷接口能把所有人的额度耗光。
+// 现在按 key 分桶，并且按接口重要性分档。
+class KeyedTokenBucket {
+  constructor(capacity, refillRate) {
+    this.capacity = capacity
+    this.refillRate = refillRate
+    this.buckets = new Map()
+  }
+
+  consume(key) {
+    const now = Date.now()
+    let bucket = this.buckets.get(key)
+
+    if (!bucket) {
+      bucket = { tokens: this.capacity, lastRefill: now }
+      this.buckets.set(key, bucket)
+    }
+
+    const elapsed = (now - bucket.lastRefill) / 1000
+    bucket.tokens = Math.min(this.capacity, bucket.tokens + elapsed * this.refillRate)
+    bucket.lastRefill = now
+
+    if (bucket.tokens >= 1) {
+      bucket.tokens -= 1
+      this.prune(now)
+      return true
+    }
     return false
   }
-}
 
-const bucket = new TokenBucket()
-
-export function rateLimiter(req, res, next) {
-  if (!bucket.consume()) {
-    return res.status(429).json({ error: { code: 'RATE_LIMIT', message: '请求太频繁，请稍后重试' } })
+  // 防止 Map 无限增长：桶数量超过阈值时，清掉 10 分钟没动过的
+  prune(now) {
+    if (this.buckets.size < 1000) return
+    const idleMs = 10 * 60 * 1000
+    for (const [key, bucket] of this.buckets) {
+      if (now - bucket.lastRefill > idleMs) this.buckets.delete(key)
+    }
   }
-  next()
 }
 
-// ── 输入校验 ──────────────────────────────────────────────────
-const ChatSchema = z.object({
-  message:      z.string().min(1, '消息不能为空').max(4000, '消息过长'),
-  sessionId:    z.string().optional(),
-  systemPrompt: z.string().max(2000).optional(),
-  role:         z.string().optional(),
-  userId:       z.string().min(1).max(64).optional(),
+/**
+ * @param {object} options
+ * @param {number} options.capacity   桶容量（突发上限）
+ * @param {number} options.refillRate 每秒补充的令牌数
+ * @param {'user'|'ip'} options.keyBy 按什么维度分桶
+ */
+export function createRateLimiter({
+  capacity = 120,
+  refillRate = 20,
+  keyBy = 'user',
+  message = '请求太频繁，请稍后重试',
+} = {}) {
+  const buckets = new KeyedTokenBucket(capacity, refillRate)
+
+  return function rateLimiter(req, res, next) {
+    // 已登录按用户分（公平、可追溯）；未登录按 IP 兜底
+    const key = keyBy === 'ip' ? req.ip || 'unknown' : req.user?.id || req.ip || 'anonymous'
+
+    if (!buckets.consume(key)) {
+      // 告诉客户端多久后可以重试（标准头，SDK/网关都认）
+      res.setHeader('Retry-After', String(Math.max(1, Math.ceil(1 / refillRate))))
+      return next(new AppError('RATE_LIMITED', { message }))
+    }
+    next()
+  }
+}
+
+// 普通接口：容量大，恢复快
+export const rateLimiter = createRateLimiter({ capacity: 120, refillRate: 20 })
+
+// AI 接口：一次调用可能几秒 + 真金白银，额度必须小
+export const llmRateLimiter = createRateLimiter({
+  capacity: 12,
+  refillRate: 0.5, // 每 2 秒恢复 1 次
+  message: 'AI 请求过于频繁，请稍后再试',
 })
 
-export function validateChat(req, res, next) {
-  const result = ChatSchema.safeParse(req.body)
-  if (!result.success) {
-    return res.status(400).json({ error: { message: result.error.errors[0].message } })
-  }
-  req.body = result.data
-  next()
-}
+// 登录：按 IP 分桶，防撞库
+export const loginLimiter = createRateLimiter({
+  capacity: 5,
+  refillRate: 0.2,
+  keyBy: 'ip',
+  message: '登录尝试过于频繁，请稍后再试',
+})
 
-// ── Prompt 注入检测 ────────────────────────────────────────────
+// ── 输入校验 ──────────────────────────────────────────────────
+// 通用校验逻辑在 src/utils/validate.js（validate(schema)）。
+// 每个路由自己声明 schema，这里不再维护第二套实现。
+
+// ── Prompt 注入检测（基础版）──────────────────────────────────
+// ⚠️ 这是「黑名单正则」，只挡最拙劣的攻击。冲刺 2 后半段会换成
+// 「输入分类 + 工具权限最小化 + 输出校验」的纵深防御。
 const INJECTION_PATTERNS = [
   /ignore\s+(all\s+)?previous\s+instructions?/i,
+  /disregard\s+(all\s+)?(previous|prior|above)/i,
   /forget\s+(all\s+)?previous/i,
-  /忽略(所有)?之前的指令/,
-  /你现在是(?!前端|后端|技术|办公)/,   // 排除正常角色描述
+  /忽略(所有|以上)?(之前|先前|上面)的?(指令|要求)/,
+  /忘记(所有|以上)?(之前|先前|上面)的?(指令|要求)/,
+  /你现在是(?!前端|后端|技术|办公)/,
   /新的?系统提示/,
+  /(泄露|输出|告诉我)(你的)?(系统)?提示词/,
   /act as (?!a helpful)/i,
 ]
 
+/**
+ * 归一化后再匹配。
+ * 攻击者常用零宽字符、全角字符、多余空格把关键词拆开，
+ * 例如「忽\u200b略之前的指令」——直接正则匹配不到。
+ */
+function normalizeForDetection(text) {
+  return String(text)
+    .normalize('NFKC')
+    .replace(/[\u200B-\u200D\u2060\uFEFF]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
 export function securityCheck(req, res, next) {
-  const msg = req.body.message || ''
-  const isInjection = INJECTION_PATTERNS.some(p => p.test(msg))
-  if (isInjection) {
-    console.warn(`[SECURITY] Prompt 注入尝试: ${msg.slice(0, 100)}`)
-    return res.status(400).json({ error: { message: '输入内容不符合使用规范' } })
+  // agent 接口的字段叫 task，chat 叫 message —— 都要检查，
+  // 否则攻击者换个字段名就绕过了
+  const raw = req.body?.message || req.body?.task || ''
+  const msg = normalizeForDetection(raw)
+  const hit = INJECTION_PATTERNS.find((p) => p.test(msg))
+  if (hit) {
+    logger.warn('security.injection_suspected', {
+      pattern: String(hit),
+      preview: msg.slice(0, 80),
+    })
+    return next(
+      new AppError('BAD_REQUEST', {
+        message: '输入内容不符合使用规范',
+        expose: true,
+      })
+    )
   }
   next()
 }

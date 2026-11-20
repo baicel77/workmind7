@@ -1,11 +1,18 @@
 // frontend/src/router/index.js
 // 路由配置：每个模块对应一个一级路由
 import { createRouter, createWebHistory } from 'vue-router'
+import { useUserStore } from '@/stores/user.js'
 
 const routes = [
   {
     path: '/',
     redirect: '/chat',
+  },
+  {
+    path: '/login',
+    name: 'Login',
+    component: () => import('@/views/LoginView.vue'),
+    meta: { title: '登录', public: true },
   },
   {
     path: '/chat',
@@ -54,6 +61,21 @@ const routes = [
 const router = createRouter({
   history: createWebHistory(),
   routes,
+})
+
+// 未登录 → 登录页；已登录访问 /login → 对话页
+router.beforeEach((to) => {
+  const user = useUserStore()
+
+  if (!to.meta.public && !user.isLoggedIn) {
+    return { path: '/login', query: { redirect: to.fullPath } }
+  }
+
+  if (to.path === '/login' && user.isLoggedIn) {
+    return '/chat'
+  }
+
+  return true
 })
 
 // 路由切换时更新页面 title
