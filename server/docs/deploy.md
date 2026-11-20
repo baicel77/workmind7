@@ -57,115 +57,295 @@ Neon 免费版支持 pgvector；部分平台的免费 Postgres 不支持，会�
 
 ## 2. 步骤
 
+你会用到 4 个网站：
+
+| 网站 | 干什么 | 现在有账号吗 |
+|------|--------|--------------|
+| GitHub | 存代码 | ✅ 已有 |
+| **Neon** | 托管 PostgreSQL | ❌ 要注册 |
+| **Render** | 跑 API（Docker） | ❌ 要注册（可用 GitHub 登录） |
+| **Vercel** | 跑前端 | ❌ 要注册（可用 GitHub 登录） |
+
+建议顺序：**Neon → 本地验证迁移 → Render → Vercel → 冒烟**。
+
+---
+
 ### 2.1 创建数据库（Neon）
 
-1. 注册 neon.tech → New Project → 区域选 Singapore（离你近）
-2. 复制连接串，形如：
-   `postgresql://user:pass@ep-xxx.ap-southeast-1.aws.neon.tech/neondb?sslmode=require`
-3. **注意 `sslmode=require` 不能丢**，否则连接会被拒绝
+#### 2.1.1 注册
 
-先在本地用它跑一次迁移，确认扩展能建：
+1. 打开 https://neon.tech
+2. 点 **Sign up**
+3. 选 **Continue with GitHub**（最省事）
+4. 授权后进入 Console
 
-```bash
-cd server
-DATABASE_URL='postgresql://...?sslmode=require' pnpm migrate
-```
+> Neon 是独立公司，不是 Render 的一部分；数据库和 API 分开选，是为了 pgvector 扩展。
 
-> 如果这里报 `extension "vector" is not available`，说明该库不支持 pgvector，
-> 换 Neon 或改用支持该扩展的库（Supabase 也可以）。
+#### 2.1.2 新建项目
 
-### 2.2 部署 API（Render）
+登录后：
 
-**方式 A：Blueprint 一键创建（推荐）**
+1. 点 **New Project**（或 **Create project**）
+2. 填写：
 
-```bash
-# 在仓库根目录
-cp server/ci/render.yaml render.yaml
-git add render.yaml && git commit -m "chore: add render blueprint" && git push
-```
+| 项 | 建议值 |
+|----|--------|
+| Project name | `workmind` |
+| Postgres version | 17（默认即可） |
+| Region | **AWS ap-southeast-1**（Singapore，离你近） |
 
-然后 Render → **New → Blueprint** → 选仓库 → Apply。
-它会自动创建 Web Service，并提示你填四个值：`DATABASE_URL`、`DEEPSEEK_API_KEY`、`ZHIPU_API_KEY`、`ALLOWED_ORIGINS`。
-`JWT_SECRET` 由 Render 自动生成，不用手填。
+3. 点 **Create**
 
-**方式 B：手动创建**
-
-1. 把代码推到 GitHub（`server/` 在仓库里）
-2. Render → New → Web Service → 选仓库
-3. 配置：
-   - **Runtime**: Docker
-   - **Dockerfile Path**: `server/Dockerfile`
-   - **Docker Context**: `server`
-   - **Health Check Path**: `/health/ready`
-4. 环境变量（Environment）：
+创建完成后，Neon 会给你一个默认数据库：
 
 ```
-NODE_ENV=production
-PORT=3000
-DATABASE_URL=<Neon 连接串，带 sslmode=require>
-JWT_SECRET=<openssl rand -hex 32>
-DEEPSEEK_API_KEY=<你的 key>
-ZHIPU_API_KEY=<你的 key>
-EMBEDDING_PROVIDER=zhipu
-ALLOWED_ORIGINS=https://<你的前端域名>
-LOG_LEVEL=info
+数据库名：neondb
+用户：neondb_owner
 ```
 
-5. Create → 等构建完成
+#### 2.1.3 复制连接串
 
-> **迁移怎么办？**
->
-> Blueprint 里已经配了：
->
-> ```yaml
-> dockerCommand: sh -c "node scripts/migrate.mjs && exec node src/index.js"
-> ```
->
-> 容器启动时**先迁移，成功后才启动应用**。
->
-> 如果是手动创建服务，把 **Docker Command** 填成上面这行。
->
-> - 多实例部署时，迁移脚本里的 advisory lock 会串行化
-> - 迁移失败 → 应用不启动 → 看 Render 的 Logs
->
-> 也可以在本地手动跑一次：
->
-> ```bash
-> DATABASE_URL='<Neon 连接串>' pnpm migrate
-> ```
+在项目首页找 **Connect** 按钮（也可能叫 **Connection string**）。
 
-### 2.3 前端
-
-前端补丁见 [frontend-auth.md](./frontend-auth.md)。
-
-**Vercel 配置：**
+弹窗里选：
 
 | 项 | 值 |
 |----|-----|
+| Branch | `main` |
+| Database | `neondb` |
+| Role | `neondb_owner` |
+| Connection pooling | 先关掉（用 Direct） |
+
+复制出来长这样：
+
+```
+postgresql://neondb_owner:你的密码@ep-xxx.ap-southeast-1.aws.neon.tech/neondb?sslmode=require
+```
+
+**三个注意：**
+
+1. **`sslmode=require` 不能丢**，否则连接会被拒绝
+2. 密码里如果有 `@ : / #`，需要 URL 编码；Neon 生成的密码通常是字母数字
+3. 这个串等于数据库密码，**不要提交到 git、不要发群里**
+
+> 迁移用 **Direct** 连接；应用可以用同一个，也可以之后换 Pooled（主机名里带 `-pooler`）。
+
+#### 2.1.4 本地验证迁移（关键）
+
+先确认 Neon 上能建 pgvector 扩展。
+
+```bash
+cd server
+
+DATABASE_URL='postgresql://neondb_owner:密码@ep-xxx.ap-southeast-1.aws.neon.tech/neondb?sslmode=require'   pnpm migrate
+```
+
+预期输出：
+
+```
+✓ 001_init 完成
+✓ 002_idempotency 完成
+```
+
+**如果报错：**
+
+| 报错 | 原因 | 解决 |
+|------|------|------|
+| `extension "vector" is not available` | 该库不支持 pgvector | 换 Neon 项目 / 用 SQL Editor 手动 `CREATE EXTENSION vector;` |
+| `password authentication failed` | 密码错 / 复制不完整 | 回 Neon 重新复制 |
+| `getaddrinfo ENOTFOUND ...neon.tech` | 系统 DNS 解析不了 Neon | 把 DNS 改成 `8.8.8.8`，刷新缓存（见下方） |
+| `self-signed certificate` | SSL 参数问题 | 确认带 `?sslmode=require` |
+
+> **迁移显示「已执行，跳过」，但 Neon 的 Tables 是空的？**
+>
+> 说明 `DATABASE_URL` 没传进去，`pnpm migrate` 用的是 `server/.env` 里的本地库。
+>
+> 正确写法是**把 URL 作为环境变量**放在命令前面：
+>
+> ```bash
+> DATABASE_URL='postgresql://...' pnpm migrate
+> ```
+>
+> 不要单独粘一行 URL。
+
+> **DNS 报 `SERVFAIL` / `ENOTFOUND`？**
+>
+> macOS 的系统 DNS 可能解析不了 `*.neon.tech`。
+>
+> 1. 系统设置 → 网络 → Wi-Fi → 详细信息 → DNS
+> 2. 删除现有 DNS，添加 `8.8.8.8` 和 `8.8.4.4`
+> 3. 刷新缓存：
+>
+> ```bash
+> sudo dscacheutil -flushcache
+> sudo killall -HUP mDNSResponder
+> ```
+>
+> 4. 验证：
+>
+> ```bash
+> nslookup neon.tech
+> ```
+
+迁移成功后，Neon 的 **Tables** 里应该能看到：
+
+```
+users
+conversations
+messages
+idempotency_keys
+schema_migrations
+...
+```
+
+#### 2.1.5 把连接串存好
+
+放到密码管理器，或本地 `.env.prod.local`（已 gitignore）。
+
+Render 部署时还要再填一次。
+
+---
+
+### 2.2 部署 API（Render）
+
+#### 2.2.1 注册
+
+1. 打开 https://render.com
+2. 点 **Get Started**
+3. 选 **GitHub** 登录
+4. 授权 Render 读取你的仓库
+
+#### 2.2.2 用 Blueprint 创建（推荐）
+
+1. 登录后点右上角 **New +**
+2. 选 **Blueprint**
+3. 第一次会让你 **Connect GitHub**：
+   - 选 **Configure account**
+   - 授权仓库 `baicel77/workmind7`
+4. 回到 Render，选择仓库 `workmind7`
+5. **Branch 选 `feat/cy-workmind7`**（不要选 main）
+6. 点 **Apply** / **Create**
+
+Render 会读取仓库根目录的 `render.yaml`，自动创建 Web Service。
+
+接着它会让你填环境变量（见 2.2.4）。
+
+#### 2.2.3 手动创建（Blueprint 不让选分支时）
+
+| 项 | 值 |
+|----|-----|
+| Type | Web Service |
+| Repository | `baicel77/workmind7` |
+| Branch | `feat/cy-workmind7` |
+| Runtime | Docker |
+| Dockerfile Path | `server/Dockerfile` |
+| Docker Context | `server` |
+| Health Check Path | `/health/ready` |
+| Docker Command | `/app/scripts/start.sh` |
+| Plan | Free |
+
+#### 2.2.4 填环境变量
+
+| 变量 | 值 |
+|------|-----|
+| `DATABASE_URL` | 2.1.3 复制的 Neon 连接串 |
+| `JWT_SECRET` | Blueprint 自动生成；手动则 `openssl rand -hex 32` |
+| `DEEPSEEK_API_KEY` | 你的 DeepSeek key |
+| `ZHIPU_API_KEY` | 你的智谱 key（RAG 用） |
+| `EMBEDDING_PROVIDER` | `zhipu` |
+| `ALLOWED_ORIGINS` | 先填 `http://localhost:5173`，前端上线后改 |
+| `NODE_ENV` | `production` |
+| `PORT` | `3000` |
+| `LOG_LEVEL` | `info` |
+
+#### 2.2.5 看构建日志
+
+点进服务 → **Logs**，重点看：
+
+```
+✓ 001_init 完成
+✓ 002_idempotency 完成
+server.started
+```
+
+如果迁移失败，应用不会启动。
+
+构建完成后，页面顶部会给一个 URL：
+
+```
+https://workmind-api.onrender.com
+```
+
+#### 2.2.6 先验证健康检查
+
+```bash
+curl -s https://workmind-api.onrender.com/health/live
+# {"status":"alive"}
+
+curl -s https://workmind-api.onrender.com/health/ready
+# {"status":"ready","checks":[{"name":"postgres","ok":true},...]}
+```
+
+> 免费实例会休眠，第一次请求可能要等 30 秒。
+
+---
+
+### 2.3 部署前端（Vercel）
+
+#### 2.3.1 导入项目
+
+1. 打开 https://vercel.com
+2. 用 GitHub 登录
+3. **Add New → Project**
+4. 选仓库 `workmind7`
+5. 配置：
+
+| 项 | 值 |
+|----|-----|
+| Framework Preset | Vite |
 | Root Directory | `frontend` |
 | Build Command | `pnpm build` |
 | Output Directory | `dist` |
-| 环境变量 | `VITE_API_BASE_URL=https://workmind-api.onrender.com/api` |
 
-> 代码已支持这个变量：`frontend/src/utils/http.js` 会用它作为 API 基地址；
-> 不填时默认 `/api`，走本地 vite proxy。
+#### 2.3.2 填 API 地址
 
-**Render 的 CORS：**
+在 **Environment Variables** 加：
 
-```bash
-ALLOWED_ORIGINS=https://your-app.vercel.app
+```
+VITE_API_BASE_URL=https://workmind-api.onrender.com/api
+```
+
+点 **Deploy**。
+
+部署完成后，Vercel 给你一个域名：
+
+```
+https://workmind7-xxx.vercel.app
+```
+
+#### 2.3.3 回到 Render 改 CORS
+
+把 Vercel 域名填进 Render 的 `ALLOWED_ORIGINS`：
+
+```
+ALLOWED_ORIGINS=https://workmind7-xxx.vercel.app
 ```
 
 - 多个域名用逗号分隔
 - **不要用 `*`**
-- 改完环境变量要重新部署
-- Vercel 改完 `VITE_API_BASE_URL` 也要重新构建
+- 改完点 **Save**，Render 会自动重新部署
+
+#### 2.3.4 验证前端
+
+打开 Vercel 域名：
+
+- 能打开登录页
+- 注册/登录成功
+- 浏览器 Network 里 `/api` 请求打到 `workmind-api.onrender.com`
 
 ---
 
 ### 2.4 线上冒烟（18 项自动检查）
-
-部署完成后，用一条命令跑完上线验收：
 
 ```bash
 cd server
@@ -176,20 +356,15 @@ curl -s https://workmind-api.onrender.com/health/live
 BASE_URL=https://workmind-api.onrender.com pnpm smoke
 ```
 
-覆盖：健康检查、错误契约、注册/登录、401/404、越权隔离、幂等重放。
+预期最后一行：
 
 ```
-✓ 存活探针 200
-✓ 就绪探针 200 + 数据库依赖正常
-✓ 未知路由 404 / 错误体含 requestId
-✓ 未登录 401
-✓ 注册 201 / 登录 200 / 密码错误 401
-✓ B 读 A 的会话 → 404
-✓ 幂等：重放返回同一 id
 上线验收全部通过（18 项检查）
 ```
 
-> 线上跑会留下两个 `@test.local` 账号，不影响使用；介意的话在数据库里删掉。
+覆盖：健康检查、错误契约、注册/登录、401/404、越权隔离、幂等重放。
+
+> 线上跑会留下两个 `@test.local` 账号，不影响使用；介意的话在 Neon 的 SQL Editor 里删掉。
 
 ---
 
