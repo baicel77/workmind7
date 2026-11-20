@@ -22,6 +22,7 @@ services:
     healthCheckPath: /health/ready
     # 启动前先跑迁移，再启动应用；多实例时迁移脚本里的 advisory lock 会串行化
     dockerCommand: sh -c "node scripts/migrate.mjs && exec node src/index.js"
+    branch: feat/cy-workmind7
     autoDeploy: true
     envVars:
       - key: NODE_ENV
