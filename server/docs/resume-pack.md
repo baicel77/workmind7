@@ -95,7 +95,7 @@
 
 ### Bullet 5 · 交付与可观测
 
-> 多阶段 Docker 镜像（**550MB、非 root、不含 devDependencies**）；compose 编排 `db → migrate → app`，迁移作为独立任务且成功后才启动应用；CI 五道关卡（install / migrate / test / eval / build）；结构化日志 + `requestId` 贯穿 + 密钥脱敏 + **零依赖的请求内 span 计时**（db / 检索 / LLM 分段），并据此发现画像提取占请求耗时 **58%**、给它加了 1.5s 上限；SIGTERM 四段式优雅退出。
+> 多阶段 Docker 镜像（**550MB、非 root、不含 devDependencies**）；compose 编排 `db → migrate → app`，迁移作为独立任务且成功后才启动应用；CI 六道关卡（install / migrate / test / eval / compose config / build）；结构化日志 + `requestId` 贯穿 + 密钥脱敏 + **零依赖的请求内 span 计时**（db / 检索 / LLM 分段），并据此发现画像提取占请求耗时 **58%**、给它加了 1.5s 上限；SIGTERM 四段式优雅退出。
 
 **三问**
 
@@ -115,17 +115,19 @@
 | 接口 | 29 个 | `grep -r "Router\." src/routes` |
 | 数据表 | 6 张（含迁移表） | `psql -c "\dt"` |
 | 迁移 | 2 个，支持 checksum + advisory lock | `pnpm migrate` |
-| 测试用例 | 40 个（vitest + supertest） | `pnpm test` |
+| 测试用例 | 45 个（vitest + supertest） | `pnpm test` |
 | 脚本验收 | 88 项（DB 5 / 认证 15 / 越权 11 / 安全 37 / 可靠性 20） | `pnpm verify:*` |
 | RAG 评测集 | 30 条（10 事实 / 10 改写 / 10 不可回答） | `pnpm eval` |
 | 生成侧忠实度 / 幻觉率 | 5.0 / 5，0%（评判器自检通过） | `pnpm eval:faithfulness` |
 | Recall@5 / Hit@1 / MRR | 1.0 / 0.90 / 0.95 | `pnpm eval` |
 | 校准阈值 | 0.53；不可回答题 10/10 正确拒答 | `eval/reports/latest.md` |
 | 镜像 | 550MB，uid=100 非 root | `docker build` |
+| 线上冒烟 | 18 项 | `BASE_URL=https://... pnpm smoke` |
+| 线上部署 | Render（API）+ Neon（DB）+ Vercel（前端） | 见 `docs/deploy.md` |
 | 单次请求分段耗时 | profile 1502ms / llm 1040ms / db 11ms（实测样本） | `done.timings` 或 `trace.summary` 日志 |
 | devDependencies 进镜像 | 0 | `docker run --rm <img> ls node_modules` |
 
-> ⚠️ 面试时数字要精确。说「128 项自动化检查」是错的——是 **40 个测试 + 88 项脚本验收**，分开说更可信。
+> ⚠️ 面试时数字要精确。说「133 项自动化检查」是错的——是 **45 个测试 + 88 项脚本验收**，分开说更可信。
 
 ---
 
@@ -144,6 +146,6 @@
 > 我做了一个多用户的 AI 办公平台，重点是把它从「能跑的 Demo」做成「能上线的服务」。
 > 最有价值的部分是 RAG 评测：我自建了 30 条评测集，发现默认相似度阈值对这个 embedding 模型是错的——无关问题的分数也有 0.43，阈值 0.3 等于永不拒答。校准到 0.53 后，不可回答题从 0/10 变成 10/10，但代价是 3 条误弃答，这是一个明确的精度/召回取舍。
 > 另外在可靠性上做了真取消、可重试判定、流式不重试、幂等键；在安全上把 eval 换成了自己写的解析器，并把工具权限做成硬边界。
-> 目前整套有 40 个测试 + 88 项验收脚本，检索指标可以用一条命令复现。
+> 目前整套有 45 个测试 + 88 项验收脚本，检索指标可以用一条命令复现。
 
 这段话里**没有形容词，全是事实和取舍**——这就是「可辩护」。

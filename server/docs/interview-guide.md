@@ -6,18 +6,20 @@
 
 ## 一、3 分钟演示脚本
 
-> 提前把服务跑起来：`pnpm dev` + `docker compose -f docker-compose.dev.yml up -d`
+> **线上演示优先**：直接用 Vercel 域名 + Render API，不用本地起服务。
+> 本地兜底：`pnpm dev` + `docker compose -f docker-compose.dev.yml up -d`。
 
 | 时间 | 动作 | 说什么 |
 |------|------|--------|
-| 0:00 | 打开 `/health/ready` | 「就绪探针会检查数据库，挂了返回 503，但不重启实例」 |
+| 0:00 | 打开线上 `/health/ready` | 「就绪探针会检查数据库，挂了返回 503，但不重启实例」 |
 | 0:20 | 不带 token 请求 `/api/chat/conversations` | 「401。所有业务接口都挂 requireAuth」 |
 | 0:35 | 注册并登录，拿 token | 「bcrypt cost 12，登录失败不区分邮箱不存在还是密码错」 |
 | 1:00 | 发一条消息（流式） | 「SSE 流式；requestId 贯穿整条链路，日志里能串起来」 |
 | 1:30 | 用另一个账号读第一个账号的会话 | 「404 而不是 403，防止用状态码枚举」 |
 | 2:00 | 上传文档 → 提问 → 看引用 | 「检索按用户隔离，来源标注到文档」 |
 | 2:30 | `pnpm eval` 输出指标 | 「Recall@5 1.0，阈值是校准出来的，不是拍脑袋」 |
-| 2:50 | 打开 `docs/runbook.md` | 「出问题先看这个，5 分钟内定位方向」 |
+| 2:50 | 刷新 `/chat` 页面 | 「SPA fallback，刷新不会 404」 |
+| 3:00 | 打开 `docs/runbook.md` | 「出问题先看这个，5 分钟内定位方向」 |
 
 **如果只能演示一个东西**：演示 `pnpm eval` 和那张阈值校准表。它最能区分「会调 API」和「懂效果」。
 
@@ -109,7 +111,7 @@
 > 防遍历枚举；多端/分库写入不冲突。消息表仍用 identity，因为它是追加写、要小索引、不需要对外。
 
 **3. 迁移怎么做？多实例会冲突吗？**
-> schema_migrations 记录版本 + checksum，每个迁移独立事务，多实例用 advisory lock 串行化。已执行的迁移不能改。
+> schema_migrations 记录版本 + checksum，每个迁移独立事务，多实例用 advisory lock 串行化。已执行的迁移不能改。锁只防并发；滚动发布还要保证迁移向后兼容，更规范的是独立迁移 Job。
 
 **4. 连接池大小怎么定？**
 > 实例数 × poolMax < max_connections × 0.8。Postgres 每个连接是一个进程，设太大会把 DB 拖垮。

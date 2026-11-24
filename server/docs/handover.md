@@ -12,15 +12,15 @@
 | 请求内 span 计时（db/检索/LLM/profile） | ✅ | `trace.summary` 日志 + SSE `done.timings` |
 | 数据与权限（Postgres/迁移/Repository/事务/JWT/越权） | ✅ | 26 项验收 + 6 张表 |
 | 可靠性与 AI 安全（超时/重试/限流/幂等/注入/求值） | ✅ | 57 项验收 |
-| 测试体系 | ✅ | 40 个 vitest 用例 |
+| 测试体系 | ✅ | 45 个 vitest 用例 |
 | RAG 检索评测 | ✅ | Recall@5 1.0 / Hit@1 0.90 / MRR 0.95 |
 | 生成侧评测 | ✅ | 忠实度 5.0/5、幻觉率 0%、拒答 100% |
 | 容器化与编排 | ✅ | 镜像 550MB、非 root、compose 一键起 |
-| CI 配置 | ✅ | `ci/ci.yml`（需复制到仓库根） |
+| CI 配置 | ✅ | `.github/workflows/ci.yml` 已生效 |
 | 部署 Blueprint | ✅ | `ci/render.yaml` |
-| 线上冒烟脚本 | ✅ | 18 项，本地已验证 |
-| **公网部署** | ⏳ | 需要你的 Render/Neon 账号 |
-| 前端登录补丁 | ⏳ | 6 个文件，见 `frontend-auth.md` |
+| 线上冒烟脚本 | ✅ | 18 项，线上已验证 |
+| **公网部署** | ✅ | Render API + Neon + Vercel |
+| 前端登录补丁 | ✅ | 已接入，见 `frontend-auth.md` |
 
 ---
 

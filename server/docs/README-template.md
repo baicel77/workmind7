@@ -16,9 +16,10 @@
 | 拒答能力 | 阈值校准 0.3 → 0.53，不可回答题正确拒答 **10/10** |
 | 生成质量 | 忠实度 **5.0/5**、幻觉率 **0%**（LLM-as-Judge，含评判器自检） |
 | 参数选型 | chunk 300 vs 500 对照实验，量化精度/召回权衡 |
-| 测试 | **40** 个 vitest 用例 + **88** 项脚本验收 |
+| 测试 | **45** 个 vitest 用例 + **88** 项脚本验收 |
 | 安全 | 注入三层防御、工具权限最小化、移除 eval |
 | 交付 | 多阶段镜像 **550MB**、非 root、compose 一键起 |
+| 线上 | Render API + Neon + Vercel，18 项冒烟通过 |
 
 ---
 
@@ -94,7 +95,7 @@ pnpm eval:ci     # 本地确定性 embedding，CI 用（毫秒级）
 ## 质量门禁
 
 ```bash
-pnpm test              # 40 个用例
+pnpm test              # 45 个用例
 pnpm verify:db         # 迁移/约束/事务（5 项）
 pnpm verify:auth       # 认证安全（15 项）
 pnpm verify:authz      # 越权隔离（11 项）

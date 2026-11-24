@@ -23,6 +23,38 @@ docker compose -f docker-compose.prod.yml exec db pg_isready -U workmind
 判断顺序：**live → ready → 依赖 → 业务**。
 `live` 挂 = 进程问题；`live` 正常但 `ready` 红 = 依赖问题；都正常但用户报错 = 业务/数据问题。
 
+### 线上（Render + Neon）
+
+线上没有 compose 命令，改用 URL + Render 控制台：
+
+```bash
+curl -s https://workmind-api.onrender.com/health/live
+curl -s https://workmind-api.onrender.com/health/ready
+```
+
+日志：Render → 服务 → **Logs**。
+
+| 现象 | 先看 |
+|------|------|
+| `live` 200 / `ready` 503 | Neon 连接、`DATABASE_URL` |
+| 页面刷新 404 | Vercel 的 SPA fallback（`frontend/vercel.json`） |
+| 上传 404 | 请求打到了 Vercel，检查 `VITE_API_BASE_URL` |
+| 上传 401 | token 没带/过期，重新登录 |
+| 冷启动慢 | Render 免费实例休眠，首次请求可能 **60~120 秒**；超时先重试，不要立刻判定故障 |
+
+### 线上完全无响应（curl 超时）
+
+DNS/TLS 正常，但 20~90 秒没有任何响应：
+
+1. 打开 Render → 服务 → 看状态：`Live` / `Deploying` / `Failed` / `Suspended`
+2. 看 **Logs** 最近 50 行：
+   - 停在 `[start] running migrations...` → 迁移卡住，查 `DATABASE_URL` / Neon
+   - `sh: ... not found` → Docker Command 没改成 `/app/scripts/start.sh`
+   - 反复重启 → 看退出码和错误
+3. Settings → **Docker Command** 应为 `/app/scripts/start.sh`
+4. Manual Deploy → **Clear build cache & deploy**
+5. 免费实例额度用完 / 被挂起 → 看 Render 账单页
+
 ---
 
 ## 1. 常见故障
