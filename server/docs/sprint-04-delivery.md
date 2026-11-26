@@ -511,13 +511,15 @@ cp .env.prod.example .env.prod.local
 
 ```bash
 POSTGRES_PASSWORD=workmind
-JWT_SECRET=0123456789abcdef0123456789abcdef
+JWT_SECRET=<32 字符以上的随机值>
 DEEPSEEK_API_KEY=sk-dummy
 APP_PORT=3100
 ALLOWED_ORIGINS=http://localhost:5173
 ```
 
 > `APP_PORT=3100` 是为了避开本机 3000 上可能跑着的 `pnpm dev`。
+>
+> `JWT_SECRET` 只是占位，实际用 `openssl rand -hex 32` 生成，不要照抄。
 
 ### 2.4 启动
 
@@ -1150,7 +1152,7 @@ ENOENT: uploads/attendance.md
 
 ```bash
 # 注意：是仓库根 workmind7，不是 server
-cd /Users/chenyong/Downloads/workmind7
+cd ~/workmind7
 mkdir -p .github/workflows
 cp server/ci/ci.yml .github/workflows/ci.yml
 git add .github/workflows/ci.yml
@@ -1161,7 +1163,7 @@ git commit -m "ci: add GitHub Actions"
 
 ```bash
 git rev-parse --show-toplevel
-# /Users/chenyong/Downloads/workmind7
+# /path/to/workmind7
 ```
 
 **为什么不能放在 `server/`：**

@@ -71,7 +71,7 @@ BASE_URL=https://workmind-api.onrender.com pnpm smoke
 3. 生成 README：
 
 ```bash
-cd /Users/chenyong/Downloads/workmind7
+cd ~/workmind7
 cp server/docs/README-template.md README.md
 # 填线上地址、当前指标
 git add README.md && git commit -m "docs: add project README"
