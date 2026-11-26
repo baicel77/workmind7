@@ -155,6 +155,8 @@ curl -s https://workmind-api.onrender.com/health/ready
 
 [resume-pack.md](./resume-pack.md)
 
+**直接填：** [RESUME-TEMPLATE.md](./RESUME-TEMPLATE.md)
+
 **做什么：**
 
 1. 从 5 条 bullet 里选 4 条
