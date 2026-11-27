@@ -11,7 +11,7 @@
 
 | 入口       | 地址                                                                                               |
 | -------- | ------------------------------------------------------------------------------------------------ |
-| 前端       | `https://workmind7-frontend.vercel.app`                                                          |
+| 前端       | `https://workmind7-frontend.onrender.com`                                                          |
 | API 健康检查 | [https://workmind-api.onrender.com/health/ready](https://workmind-api.onrender.com/health/ready) |
 
 

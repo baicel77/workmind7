@@ -359,6 +359,29 @@ ALLOWED_ORIGINS=https://workmind7-xxx.vercel.app
 
 ---
 
+#### 2.3.5 备选：Render 静态站点（国内可访问）
+
+Vercel 的 `*.vercel.app` 在国内可能被重置。换成 Render 静态站点，域名是 `*.onrender.com`，和 API 同一套网络。
+
+| 项 | 值 |
+|----|-----|
+| Type | Static Site |
+| Branch | `feat/cy-workmind7` |
+| Root Directory | `frontend` |
+| Build Command | `pnpm install --frozen-lockfile && pnpm build` |
+| Publish Directory | `dist` |
+| 环境变量 | `VITE_API_BASE_URL=https://workmind-api.onrender.com/api` |
+| Rewrite | `/*` → `/index.html`（Action: Rewrite） |
+
+> ⚠️ **不要写 `npm install -g pnpm`**：Render 构建环境的 `/usr/lib/node_modules` 是只读的，会报 `EROFS`。
+> Render 已经预装 pnpm，直接用即可。
+
+部署完成后，把新域名加进 API 的 `ALLOWED_ORIGINS`：
+
+```bash
+ALLOWED_ORIGINS=https://workmind7-frontend.onrender.com,http://localhost:5173
+```
+
 ### 2.4 线上冒烟（18 项自动检查）
 
 ```bash
