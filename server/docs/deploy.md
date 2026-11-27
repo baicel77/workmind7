@@ -428,7 +428,7 @@ BASE_URL=https://workmind-api.onrender.com pnpm smoke
 
 ---
 
-## 5. 成本与限制（要能跟面试官讲）
+## 5. 成本与限制
 
 | 项 | 现状 | 生产建议 |
 |----|------|----------|
@@ -439,4 +439,4 @@ BASE_URL=https://workmind-api.onrender.com pnpm smoke
 | 限流 | 进程内计数 | Redis 原子计数（多实例） |
 | 日志 | stdout | 接 Loki/CloudWatch |
 
-这些「当前限制」写进 README，比藏着强——面试官问「你怎么上生产」，你有清晰的演进路线。
+这些「当前限制」写进 README，比藏着强——也说明后续的演进路线。

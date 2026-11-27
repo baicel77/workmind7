@@ -61,3 +61,17 @@ temp/
 *.tmp
 *.bak
 *.orig
+
+# ── 私人学习 / 面试资料（不提交）──────────────────────────────
+server/docs/COURSE.md
+server/docs/LEARNING-GUIDE.md
+server/docs/FINISH-PLAN.md
+server/docs/interview-guide.md
+server/docs/resume-pack.md
+server/docs/RESUME-TEMPLATE.md
+server/docs/handover.md
+server/docs/README-template.md
+server/docs/frontend-auth.md
+server/docs/express-middleware.md
+server/docs/module-01-observability*.md
+server/docs/sprint-*.md

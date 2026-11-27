@@ -96,7 +96,7 @@ workmind7/
 │   ├── migrations/           SQL 迁移（版本 + checksum）
 │   ├── test/                 vitest 单元 + 集成测试
 │   ├── scripts/              迁移、冒烟、评测、验收脚本
-│   ├── docs/                 课程、架构、部署、Runbook
+│   ├── docs/                 架构、部署、Runbook
 │   └── Dockerfile
 ├── .github/workflows/ci.yml  CI 流水线
 └── render.yaml               Render Blueprint
@@ -235,24 +235,11 @@ BASE_URL=https://workmind-api.onrender.com pnpm smoke   # 18 项检查
 
 ## 文档
 
-
-| 文档                                              | 内容                         |
-| ----------------------------------------------- | -------------------------- |
-| [课程路线](server/docs/COURSE.md)                   | 四个冲刺的学习路径                  |
-| [架构说明](server/docs/architecture.md)             | 数据流、失败路径、部署拓扑              |
-| [工程基座](server/docs/module-01-observability.md)  | 配置 / 日志 / 错误 / 健康检查 / 优雅退出 |
-| [数据与鉴权](server/docs/sprint-01-postgres.md)      | 迁移、事务、Repository、JWT、越权    |
-| [可靠性](server/docs/sprint-02-resilience.md)      | 超时、重试、取消、限流                |
-| [AI 安全](server/docs/sprint-02-security.md)      | 幂等、注入防御、工具权限、安全求值          |
-| [质量与评测](server/docs/sprint-03-eval.md)          | 测试体系、评测集、指标、对照实验           |
-| [生成侧评测](server/docs/sprint-03b-faithfulness.md) | LLM-as-Judge、评判器自检、幻觉分析    |
-| [交付上线](server/docs/sprint-04-delivery.md)       | 镜像、编排、CI、回滚                |
-| [面试指南](server/docs/interview-guide.md)          | 演示脚本、深挖讲稿、20 问             |
-
-
----
-
-
+| 文档 | 内容 |
+|------|------|
+| [架构说明](server/docs/architecture.md) | 数据流、失败路径、部署拓扑 |
+| [部署指南](server/docs/deploy.md) | 本地 / Render / Neon / Vercel |
+| [Runbook](server/docs/runbook.md) | 线上故障排查 |
 
 ## 已知边界（演进路线）
 
