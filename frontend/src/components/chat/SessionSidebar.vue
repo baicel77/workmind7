@@ -20,7 +20,7 @@
         <el-icon class="session-icon"><ChatDotRound /></el-icon>
         <div class="session-info">
           <div class="session-title">{{ session.title }}</div>
-          <div class="session-meta">{{ session.messages.length }} 条消息</div>
+          <div class="session-meta">{{ session.loaded ? session.messages.length : session.messageCount }} 条消息</div>
         </div>
         <!-- 删除按钮（hover 显示） -->
         <button

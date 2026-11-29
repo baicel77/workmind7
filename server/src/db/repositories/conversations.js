@@ -22,6 +22,8 @@ function mapConversation(row) {
     title: row.title,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    // 列表接口会带消息数；详情接口不一定有，缺省交给前端按 0 处理
+    messageCount: row.message_count == null ? undefined : Number(row.message_count),
   }
 }
 
@@ -45,10 +47,13 @@ export async function createConversation({ userId, title = '新对话' }, client
 /** 只返回当前用户的会话，按最近活跃排序 */
 export async function listConversations(userId, { limit = 50 } = {}) {
   const { rows } = await db()(
-    `SELECT ${SELECT_FIELDS}
-       FROM conversations
-      WHERE user_id = $1
-      ORDER BY updated_at DESC
+    `SELECT c.id, c.user_id, c.title, c.created_at, c.updated_at,
+            (SELECT count(*)::int
+               FROM messages m
+              WHERE m.conversation_id = c.id) AS message_count
+       FROM conversations c
+      WHERE c.user_id = $1
+      ORDER BY c.updated_at DESC
       LIMIT $2`,
     [userId, limit]
   )

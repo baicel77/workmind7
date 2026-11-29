@@ -46,6 +46,7 @@ export const useChatStore = defineStore('chat', () => {
       title: c.title,
       messages: [],
       loaded: false,
+      messageCount: c.messageCount ?? 0,
       createdAt: c.createdAt,
     }))
 
@@ -90,6 +91,7 @@ export const useChatStore = defineStore('chat', () => {
       time: m.createdAt,
       streaming: false,
     }))
+    session.messageCount = session.messages.length
     session.loaded = true
   }
 
