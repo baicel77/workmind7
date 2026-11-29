@@ -104,6 +104,13 @@ a {
   text-decoration: none;
 }
 
+/* Markdown 内容必须显式取当前主题文字色：
+   data-theme 在 .app-layout 上，body 的 color 仍是浅色主题的深色，
+   不显式设置的话，v-html 里的文字会继承成深底深字。 */
+.markdown-body {
+  color: var(--color-text);
+}
+
 button {
   font-family: inherit;
   cursor: pointer;

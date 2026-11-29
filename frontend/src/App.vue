@@ -52,6 +52,7 @@ onMounted(() => {
   height: 100vh;
   overflow: hidden;
   background: var(--color-bg);
+  color: var(--color-text);
 }
 
 .public-area {
