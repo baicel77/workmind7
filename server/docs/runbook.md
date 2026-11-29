@@ -102,7 +102,20 @@ docker compose -f docker-compose.prod.yml exec db psql -U workmind -c 'select co
 docker compose -f docker-compose.prod.yml logs migrate
 ```
 
-- `checksum 不一致` → 有人改了已执行的迁移文件。**不要改回去**，新增一个迁移做补偿
+- `checksum 不一致` → 已执行的迁移文件被改过：
+  - **只改了注释/空白**：确认 `git diff` 后，更新 `schema_migrations.checksum`（一次性）
+  - **改了 SQL**：不要改回去，新增一个迁移做补偿
+
+  只改注释时，可以这样算新 checksum 并更新：
+
+  ```bash
+  node -e "const fs=require('fs'),c=require('crypto');console.log(c.createHash('sha256').update(fs.readFileSync('migrations/001_init.sql','utf8')).digest('hex').slice(0,16))"
+
+  # 在目标库执行
+  UPDATE schema_migrations
+     SET checksum = '<新 checksum>'
+   WHERE version = '001_init';
+  ```
 - `extension "vector" is not available` → 数据库不支持 pgvector，换库或先移除该扩展依赖
 - `advisory lock` 等待 → 有另一个迁移进程在跑，确认没有卡死的实例
 
