@@ -158,6 +158,11 @@ chatRouter.post(
     }
     res.once('close', onClientClose)
 
+    // 放在 try 外：用户中途停止时，catch 里要保存已生成的部分
+    let fullReply = ''
+    let inputTokens = 0
+    let outputTokens = 0
+
     try {
       send('start', { conversationId: conversation.id })
 
@@ -177,10 +182,6 @@ chatRouter.post(
       // 同一个问题在不同上下文下的正确回答不同，命中了缓存就会答非所问。
       // 要做缓存应该做「语义缓存」（问题向量相似才命中），那是冲刺 6 的事。
       // 这里选择不做，而不是做一个错的。
-
-      let fullReply = ''
-      let inputTokens = 0
-      let outputTokens = 0
 
       const stream = streamChat({
         messages: [new SystemMessage(systemPrompt), ...trimmed],
@@ -253,7 +254,23 @@ chatRouter.post(
     } catch (err) {
       // 用户主动停止：连接已断，不需要再写错误事件
       if (controller.signal.aborted) {
-        logger.info('chat.stream_aborted', { userId })
+        // 关键：把已经生成的部分落库，否则刷新后只剩用户消息
+        const partial = fullReply.trim()
+        const content = partial ? `${partial}\n\n（已停止生成）` : '（已停止生成）'
+
+        try {
+          await withTransaction(async (client) => {
+            await appendMessage(
+              { conversationId: conversation.id, role: 'assistant', content, inputTokens, outputTokens },
+              client
+            )
+            await touchConversation({ id: conversation.id, userId }, client)
+          })
+        } catch (persistErr) {
+          logger.warn('chat.partial_persist_failed', { err: persistErr })
+        }
+
+        logger.info('chat.stream_aborted', { userId, partialChars: partial.length })
         return
       }
       logger.error('chat.stream_error', { err })

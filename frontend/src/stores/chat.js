@@ -255,7 +255,14 @@ export const useChatStore = defineStore('chat', () => {
     loading.value = false
 
     const last = currentSession.value?.messages?.at(-1)
-    if (last?.role === 'assistant') last.streaming = false
+    if (last?.role === 'assistant') {
+      last.streaming = false
+      // 和后端落库的内容保持一致，刷新后不会只剩用户消息
+      if (!last.stopped) {
+        last.content = last.content ? `${last.content}\n\n（已停止生成）` : '（已停止生成）'
+        last.stopped = true
+      }
+    }
 
     appStore.toast.info('已停止生成')
   }
