@@ -84,9 +84,9 @@ function resetHeight() {
   }
 }
 
-// 停止生成（目前靠关闭 SSE 连接来实现，这里只是 UI 状态）
+// 停止生成：中断前端 fetch，后端会在连接关闭时 abort 模型调用
 function stopGenerate() {
-  chatStore.loading = false
+  chatStore.stopStreaming()
 }
 </script>
 

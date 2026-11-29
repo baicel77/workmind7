@@ -77,7 +77,7 @@ http.interceptors.response.use(
 // onEvent：收到特定事件（sources、tool_start 等）的回调
 // onDone：流结束时的回调
 // onError：出错时的回调
-export async function fetchStream(url, body, { onToken, onEvent, onDone, onError } = {}) {
+export async function fetchStream(url, body, { onToken, onEvent, onDone, onError, onAbort, signal } = {}) {
   try {
     const token = localStorage.getItem(TOKEN_KEY)
     const response = await fetch(resolveUrl(url), {
@@ -87,6 +87,7 @@ export async function fetchStream(url, body, { onToken, onEvent, onDone, onError
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
       body: JSON.stringify(body),
+      signal,
     })
 
     if (!response.ok) {
@@ -139,6 +140,11 @@ export async function fetchStream(url, body, { onToken, onEvent, onDone, onError
       }
     }
   } catch (err) {
+    // 用户主动点「停止」触发的 abort，不算错误
+    if (err.name === 'AbortError' || signal?.aborted) {
+      onAbort?.()
+      return
+    }
     onError?.(err)
   }
 }

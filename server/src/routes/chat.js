@@ -251,6 +251,11 @@ chatRouter.post(
         fromCache: false,
       })
     } catch (err) {
+      // 用户主动停止：连接已断，不需要再写错误事件
+      if (controller.signal.aborted) {
+        logger.info('chat.stream_aborted', { userId })
+        return
+      }
       logger.error('chat.stream_error', { err })
       sendSseError(res, err)
     } finally {

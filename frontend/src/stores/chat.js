@@ -150,6 +150,7 @@ export const useChatStore = defineStore('chat', () => {
 
   // ── 发送消息（核心）──────────────────────────────────────────
   const loading = ref(false)
+  let activeController = null
 
   async function sendMessage(text, { appendUser = true, regenerate = false } = {}) {
     if (!text.trim() || loading.value) return
@@ -184,6 +185,9 @@ export const useChatStore = defineStore('chat', () => {
     })
     session.messages.push(aiMsg)
 
+    const controller = new AbortController()
+    activeController = controller
+
     await fetchStream(
       '/api/chat/stream',
       {
@@ -193,6 +197,10 @@ export const useChatStore = defineStore('chat', () => {
         regenerate,
       },
       {
+        signal: controller.signal,
+        onAbort: () => {
+          aiMsg.streaming = false
+        },
         onToken: (token) => {
           aiMsg.content += token
         },
@@ -234,7 +242,22 @@ export const useChatStore = defineStore('chat', () => {
       }
     )
 
+    if (activeController === controller) activeController = null
     loading.value = false
+  }
+
+  // 停止生成：中断 fetch + 通知后端断开（后端会 abort 模型调用）
+  function stopStreaming() {
+    if (activeController) {
+      activeController.abort()
+      activeController = null
+    }
+    loading.value = false
+
+    const last = currentSession.value?.messages?.at(-1)
+    if (last?.role === 'assistant') last.streaming = false
+
+    appStore.toast.info('已停止生成')
   }
 
   // 重新生成最后一条 AI 回复
@@ -286,6 +309,6 @@ export const useChatStore = defineStore('chat', () => {
     loading,
     init, newSession, switchSession, deleteSession,
     loadRoles, loadProfile,
-    sendMessage, regenerate, copyMessage, reset,
+    sendMessage, stopStreaming, regenerate, copyMessage, reset,
   }
 })
