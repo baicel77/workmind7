@@ -64,3 +64,25 @@ export async function listRecentMessages({ conversationId, userId, limit = 40 })
   )
   return rows.map(mapMessage)
 }
+
+/**
+ * 删除某会话最后一条 assistant 消息。
+ * 用于「重新生成」：避免旧回答和新回答都留在库里。
+ */
+export async function deleteLastAssistantMessage({ conversationId, userId }) {
+  const { rowCount } = await db()(
+    `DELETE FROM messages
+      WHERE id = (
+        SELECT m.id
+          FROM messages m
+          JOIN conversations c ON c.id = m.conversation_id
+         WHERE m.conversation_id = $1
+           AND c.user_id = $2
+           AND m.role = 'assistant'
+         ORDER BY m.id DESC
+         LIMIT 1
+      )`,
+    [conversationId, userId]
+  )
+  return rowCount
+}

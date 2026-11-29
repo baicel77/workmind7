@@ -37,7 +37,7 @@ import {
   touchConversation,
   deleteConversation,
 } from '../db/repositories/conversations.js'
-import { appendMessage, listRecentMessages } from '../db/repositories/messages.js'
+import { appendMessage, listRecentMessages, deleteLastAssistantMessage } from '../db/repositories/messages.js'
 import { recordApiCall } from './monitor.js'
 
 export const chatRouter = express.Router()
@@ -54,6 +54,7 @@ const StreamSchema = z.object({
   message: z.string().min(1, '消息不能为空').max(4000, '消息过长'),
   conversationId: z.string().uuid('会话 id 格式不正确').optional(),
   role: z.string().max(32).optional(),
+  regenerate: z.boolean().optional(),
 })
 
 const CreateConversationSchema = z.object({
@@ -78,12 +79,14 @@ chatRouter.post(
   validate(StreamSchema),
   securityCheck,
   asyncHandler(async (req, res) => {
-    const { message, conversationId, role = 'default' } = req.body
+    const { message, conversationId, role = 'default', regenerate = false } = req.body
     const userId = req.user.id
     const startedAt = Date.now()
 
     // ── 1. 先确定会话（在写 SSE header 之前，失败可以正常返回 JSON 错误）──
     let conversation
+
+    let promptText = message
 
     if (conversationId) {
       conversation = await findConversationById({ id: conversationId, userId })
@@ -92,8 +95,33 @@ chatRouter.post(
         // 如果用 403，等于告诉攻击者「这个 id 确实存在」
         throw new AppError('NOT_FOUND', { message: '会话不存在', expose: true })
       }
-      await appendMessage({ conversationId: conversation.id, role: 'user', content: message })
+
+      if (regenerate) {
+        const history = await listRecentMessages({
+          conversationId: conversation.id,
+          userId,
+          limit: 40,
+        })
+        const lastUser = [...history].reverse().find((m) => m.role === 'user')
+        if (!lastUser) {
+          throw new AppError('NOT_FOUND', {
+            message: '没有可重新生成的用户消息',
+            expose: true,
+          })
+        }
+        // 删掉旧回答，避免重载后新旧两条 assistant 都在
+        await deleteLastAssistantMessage({ conversationId: conversation.id, userId })
+        promptText = lastUser.content
+      } else {
+        await appendMessage({ conversationId: conversation.id, role: 'user', content: message })
+      }
     } else {
+      if (regenerate) {
+        throw new AppError('BAD_REQUEST', {
+          message: '重新生成需要 conversationId',
+          expose: true,
+        })
+      }
       // 新建会话 + 写入第一条消息，必须在同一个事务里：
       // 否则可能出现「会话建了但消息没写进去」的空会话
       conversation = await withTransaction(async (client) => {
@@ -191,7 +219,7 @@ chatRouter.post(
       // 画像提取走结构化输出，模型/网络抖动时可能卡很久。
       // 它不该阻塞用户看到回答，所以给一个硬上限：超过就先返回。
       const profileStartedAt = performance.now()
-      const profileTask = extractAndUpdateProfile(userId, message, fullReply).catch((e) => {
+      const profileTask = extractAndUpdateProfile(userId, promptText, fullReply).catch((e) => {
         logger.warn('profile.extract_failed', { userId, error: e.message })
       })
       const profileFinished = await Promise.race([

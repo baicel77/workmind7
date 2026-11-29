@@ -149,7 +149,7 @@ export const useChatStore = defineStore('chat', () => {
   // ── 发送消息（核心）──────────────────────────────────────────
   const loading = ref(false)
 
-  async function sendMessage(text) {
+  async function sendMessage(text, { appendUser = true, regenerate = false } = {}) {
     if (!text.trim() || loading.value) return
     if (!currentId.value) newSession()
 
@@ -158,15 +158,17 @@ export const useChatStore = defineStore('chat', () => {
 
     loading.value = true
 
-    // 添加用户消息
-    const userMsg = {
-      id:      `msg_${Date.now()}`,
-      role:    'user',
-      content: text,
-      time:    new Date().toISOString(),
+    // 重新生成时，用户消息已经在列表里，不要重复添加
+    if (appendUser) {
+      const userMsg = {
+        id:      `msg_${Date.now()}`,
+        role:    'user',
+        content: text,
+        time:    new Date().toISOString(),
+      }
+      session.messages.push(userMsg)
+      updateTitle(currentId.value, text)
     }
-    session.messages.push(userMsg)
-    updateTitle(currentId.value, text)
 
     // 添加 AI 消息占位（流式填充）
     // 必须用 reactive() 包裹，使本地引用也是响应式代理
@@ -186,6 +188,7 @@ export const useChatStore = defineStore('chat', () => {
         message:        text,
         conversationId: session.serverId || undefined,
         role:           selectedRole.value,
+        regenerate,
       },
       {
         onToken: (token) => {
@@ -239,18 +242,30 @@ export const useChatStore = defineStore('chat', () => {
     const lastUser = [...msgs].reverse().find(m => m.role === 'user')
     if (!lastUser) return
 
-    // 移除最后一条 AI 消息
+    // 移除最后一条 AI 消息（服务端也会删掉旧回答）
     const lastAiIdx = msgs.length - 1
     if (msgs[lastAiIdx]?.role === 'assistant') {
       msgs.splice(lastAiIdx, 1)
     }
 
-    await sendMessage(lastUser.content)
+    await sendMessage(lastUser.content, { appendUser: false, regenerate: true })
   }
 
   // 复制消息内容
   async function copyMessage(content) {
-    await navigator.clipboard.writeText(content)
+    try {
+      await navigator.clipboard.writeText(content)
+    } catch {
+      // 非 HTTPS / 权限被拒时的兜底
+      const textarea = document.createElement('textarea')
+      textarea.value = content
+      textarea.style.position = 'fixed'
+      textarea.style.left = '-9999px'
+      document.body.appendChild(textarea)
+      textarea.select()
+      document.execCommand('copy')
+      document.body.removeChild(textarea)
+    }
     appStore.toast.success('已复制到剪贴板')
   }
 

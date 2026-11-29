@@ -39,11 +39,12 @@
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { marked } from 'marked'
 import hljs from 'highlight.js'
 import 'highlight.js/styles/github-dark.css'
 import { useChatStore } from '@/stores/chat.js'
+import { useAppStore } from '@/stores/app.js'
 
 const props = defineProps({
   message: { type: Object, required: true },
@@ -52,9 +53,17 @@ const props = defineProps({
 const emit = defineEmits(['regenerate'])
 
 const chatStore = useChatStore()
+const appStore  = useAppStore()
 const copied    = ref(false)
 const liked     = ref(false)
 const disliked  = ref(false)
+const feedbackKey = computed(() => `msg_feedback:${props.message.id}`)
+
+onMounted(() => {
+  const saved = localStorage.getItem(feedbackKey.value)
+  liked.value = saved === 'like'
+  disliked.value = saved === 'dislike'
+})
 
 // 配置 marked：代码块自动高亮
 marked.setOptions({
@@ -79,19 +88,37 @@ const renderedContent = computed(() => {
 })
 
 async function copy() {
-  await chatStore.copyMessage(props.message.content)
-  copied.value = true
-  setTimeout(() => { copied.value = false }, 2000)
+  try {
+    await chatStore.copyMessage(props.message.content)
+    copied.value = true
+    setTimeout(() => { copied.value = false }, 2000)
+  } catch {
+    appStore.toast.error('复制失败，请手动选择文本')
+  }
 }
 
 function like() {
   liked.value = !liked.value
-  disliked.value = false
+  if (liked.value) disliked.value = false
+
+  if (liked.value) {
+    localStorage.setItem(feedbackKey.value, 'like')
+    appStore.toast.success('感谢反馈')
+  } else {
+    localStorage.removeItem(feedbackKey.value)
+  }
 }
 
 function dislike() {
   disliked.value = !disliked.value
-  liked.value = false
+  if (disliked.value) liked.value = false
+
+  if (disliked.value) {
+    localStorage.setItem(feedbackKey.value, 'dislike')
+    appStore.toast.success('已记录反馈，会继续改进')
+  } else {
+    localStorage.removeItem(feedbackKey.value)
+  }
 }
 </script>
 
@@ -189,14 +216,20 @@ function dislike() {
   gap: 4px;
   margin-top: 4px;
 }
-.ai-content:hover .msg-actions { display: flex; }
+.ai-content:hover .msg-actions,
+.ai-content:focus-within .msg-actions { display: flex; }
+
+/* 触屏设备没有 hover，直接显示 */
+@media (hover: none) {
+  .msg-actions { display: flex; }
+}
 
 .action-btn {
   padding: 3px 9px;
   border-radius: var(--radius-sm);
-  background: var(--color-border-light);
+  background: var(--color-surface);
   border: 1px solid var(--color-border);
-  color: var(--color-text-muted);
+  color: var(--color-text-sub);
   font-size: 11px;
   cursor: pointer;
   transition: all var(--transition);
