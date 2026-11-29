@@ -189,8 +189,13 @@ function clearProfile() {
 .row-tags { display: flex; flex-wrap: wrap; gap: 4px; }
 
 .btn-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   margin-top: auto;
-  padding: 7px 0;
+  height: 32px;
+  padding: 0 10px;
   width: 100%;
   background: none;
   border: 1px solid var(--color-border);

@@ -111,6 +111,23 @@ button {
   outline: none;
 }
 
+/* Element Plus 图标容器：没有它，SVG 会按默认 300x150 撑大按钮 */
+.el-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1em;
+  height: 1em;
+  line-height: 1;
+  vertical-align: middle;
+  flex-shrink: 0;
+}
+.el-icon > svg {
+  width: 1em;
+  height: 1em;
+  fill: currentColor;
+}
+
 input, textarea, select {
   font-family: inherit;
   outline: none;
